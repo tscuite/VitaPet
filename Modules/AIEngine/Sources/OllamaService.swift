@@ -1985,13 +1985,13 @@ public enum OllamaServiceError: LocalizedError {
             return "Ollama service is not configured or unavailable"
         case .httpStatus(let status, let body):
             if let body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "Ollama API returned HTTP status \(status): \(body)"
+                return "AI service returned HTTP status \(status): \(body)"
             }
-            return "Ollama API returned HTTP status: \(status)"
+            return "AI service returned HTTP status: \(status)"
         case .invalidResponse:
-            return "Ollama API returned invalid response"
+            return "AI service returned invalid response"
         case .incompleteStream:
-            return "Ollama streaming response did not contain completion marker"
+            return "AI streaming response did not contain completion marker"
         case .toolLoopLimitExceeded:
             return "Tool calling exceeded the maximum number of rounds"
         }
