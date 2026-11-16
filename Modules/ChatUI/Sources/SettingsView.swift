@@ -245,12 +245,8 @@ public struct SettingsView: View {
     @State private var ollamaModel: String
     @State private var openAIApiKey: String
     @State private var mcpServersJSON: String
-    @State private var mcpServersDraft: String
     @State private var showAIAdvancedEditor = false
     @State private var aiSystemPrompt: String
-    @State private var aiSystemPromptDraft: String
-    @State private var showMCPEditor = false
-    @State private var showAISystemPromptEditor = false
     @State private var memoryWorkerEnabled: Bool
     @State private var memoryWorkerEndpoint: String
     @State private var memoryWorkerAuthMode: String
@@ -420,9 +416,7 @@ public struct SettingsView: View {
         _ollamaModel = State(initialValue: ollamaModel)
         _openAIApiKey = State(initialValue: openAIApiKey)
         _mcpServersJSON = State(initialValue: mcpServersJSON)
-        _mcpServersDraft = State(initialValue: mcpServersJSON)
         _aiSystemPrompt = State(initialValue: aiSystemPrompt)
-        _aiSystemPromptDraft = State(initialValue: aiSystemPrompt)
         _memoryWorkerEnabled = State(initialValue: memoryWorkerEnabled)
         _memoryWorkerEndpoint = State(initialValue: memoryWorkerEndpoint)
         _memoryWorkerAuthMode = State(initialValue: memoryWorkerAuthMode)
@@ -1154,29 +1148,10 @@ public struct SettingsView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("MCP Servers (JSON)")
-                            .font(.subheadline.weight(.medium))
-                        settingsEditorButton(
-                            status: MCPSettingsSummary.statusText(for: mcpServersJSON),
-                            description: MCPSettingsSummary.descriptionText(for: mcpServersJSON),
-                            action: openMCPEditor
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L10n.settingsAISystemPrompt)
-                            .font(.subheadline.weight(.medium))
-                        settingsEditorButton(
-                            status: AISystemPromptSummary.statusText(for: aiSystemPrompt),
-                            description: AISystemPromptSummary.descriptionText(for: aiSystemPrompt),
-                            action: openAISystemPromptEditor
-                        )
-                    }
                 } header: {
                     Text(L10n.settingsAI)
                 } footer: {
-                    Text("配置宠物对话使用的本地或远程大模型服务。OpenAI 方式走标准 Chat Completions；API 密钥将使用 Bearer 鉴权，留空则不发送 Authorization（适合本地代理）。MCP servers 支持 JSON 数组，或 { \"mcpServers\": { ... } } 对象格式；当前支持 stdio 和 streamable_http。MCP 和系统提示词需在弹窗中点保存，其余修改会自动保存。")
+                    Text("配置宠物对话使用的本地或远程大模型服务。OpenAI 方式走标准 Chat Completions；API 密钥将使用 Bearer 鉴权，留空则不发送 Authorization（适合本地代理）。MCP servers 支持 JSON 数组，或 { \"mcpServers\": { ... } } 对象格式；当前支持 stdio 和 streamable_http。MCP 和系统提示词通过「更多」的 JSON 文档编辑；其余修改会自动保存。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1599,12 +1574,6 @@ public struct SettingsView: View {
         .sheet(isPresented: $showPluginCreator) {
             pluginCreatorSheet
         }
-        .sheet(isPresented: $showMCPEditor, onDismiss: resetMCPEditorDraft) {
-            mcpEditorSheet
-        }
-        .sheet(isPresented: $showAISystemPromptEditor, onDismiss: resetAISystemPromptDraft) {
-            aiSystemPromptEditorSheet
-        }
         .sheet(isPresented: $showAIAdvancedEditor) {
             AIAdvancedConfigEditor(
                 initialJSON: aiAdvancedConfigJSON,
@@ -1663,104 +1632,6 @@ public struct SettingsView: View {
         }
         .padding(20)
         .frame(minWidth: 460)
-    }
-
-    private var mcpEditorSheet: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("MCP 设置")
-                    .font(.title3.weight(.semibold))
-                Text("支持 JSON 数组，或 { \"mcpServers\": { ... } } 对象格式；当前支持 stdio 和 streamable_http。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            ZStack(alignment: .topLeading) {
-                if mcpServersDraft.isEmpty {
-                    Text(MCPSettingsSummary.placeholderJSON)
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 8)
-                        .padding(.leading, 6)
-                        .padding(.trailing, 6)
-                }
-
-                ScrollableTextEditor(
-                    text: $mcpServersDraft,
-                    fontStyle: .monospacedBody,
-                    wrapLines: false,
-                    showsHorizontalScroller: true,
-                    configureEditor: MCPJSONEditorConfiguration.configure
-                )
-                    .frame(minHeight: 260)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.secondary.opacity(0.35))
-                    )
-            }
-
-            HStack {
-                Spacer()
-
-                Button("取消") {
-                    cancelMCPEditor()
-                }
-
-                Button("保存") {
-                    saveMCPServers()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 720, minHeight: 440)
-    }
-
-    private var aiSystemPromptEditorSheet: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.settingsAISystemPrompt)
-                    .font(.title3.weight(.semibold))
-                Text("自定义系统提示词会覆盖默认引导语，留空则恢复内置默认提示词。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            ZStack(alignment: .topLeading) {
-                if aiSystemPromptDraft.isEmpty {
-                    Text(L10n.settingsAISystemPromptPlaceholder)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 8)
-                        .padding(.leading, 6)
-                        .padding(.trailing, 6)
-                }
-
-                ScrollableTextEditor(text: $aiSystemPromptDraft)
-                    .frame(minHeight: 240)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.secondary.opacity(0.35))
-                    )
-            }
-
-            HStack {
-                Spacer()
-
-                Button("取消") {
-                    cancelAISystemPromptEditor()
-                }
-
-                Button("保存") {
-                    saveAISystemPrompt()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 680, minHeight: 420)
     }
 
     private var searchKeyword: String {
@@ -2025,72 +1896,18 @@ public struct SettingsView: View {
         if let model = patch.model { ollamaModel = model }
         if let apiKey = patch.apiKey { openAIApiKey = apiKey }
         if let systemPrompt = patch.systemPrompt { aiSystemPrompt = systemPrompt }
-        if let servers = patch.mcpServersJSON { mcpServersJSON = servers }
+        if let servers = patch.mcpServersJSON {
+            let normalized = servers.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let validationError = MCPSettingsSummary.validationError(for: normalized) {
+                return "MCP: \(validationError)"
+            }
+            mcpServersJSON = normalized
+        }
         if patch.touchedAIKeys {
             scheduleAIConfigSave(immediate: true)
         }
         showAIAdvancedEditor = false
         return nil
-    }
-
-    private func openMCPEditor() {
-        mcpServersDraft = mcpServersJSON
-        showMCPEditor = true
-    }
-
-    private func cancelMCPEditor() {
-        resetMCPEditorDraft()
-        showMCPEditor = false
-    }
-
-    private func saveMCPServers() {
-        let normalizedDraft = mcpServersDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : mcpServersDraft
-        if let validationError = MCPSettingsSummary.validationError(for: normalizedDraft) {
-            errorMessage = "MCP 设置 JSON 无效：\(validationError)"
-            showError = true
-            return
-        }
-        let didChange = normalizedDraft != mcpServersJSON
-
-        mcpServersJSON = normalizedDraft
-        showMCPEditor = false
-
-        guard didChange else {
-            return
-        }
-
-        scheduleAIConfigSave(immediate: true)
-    }
-
-    private func resetMCPEditorDraft() {
-        mcpServersDraft = mcpServersJSON
-    }
-
-    private func openAISystemPromptEditor() {
-        aiSystemPromptDraft = aiSystemPrompt
-        showAISystemPromptEditor = true
-    }
-
-    private func cancelAISystemPromptEditor() {
-        resetAISystemPromptDraft()
-        showAISystemPromptEditor = false
-    }
-
-    private func saveAISystemPrompt() {
-        let didChange = aiSystemPromptDraft != aiSystemPrompt
-
-        aiSystemPrompt = aiSystemPromptDraft
-        showAISystemPromptEditor = false
-
-        guard didChange else {
-            return
-        }
-
-        scheduleAIConfigSave(immediate: true)
-    }
-
-    private func resetAISystemPromptDraft() {
-        aiSystemPromptDraft = aiSystemPrompt
     }
 
     private func scheduleNotificationConfigSave(immediate: Bool = false) {

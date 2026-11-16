@@ -123,7 +123,7 @@ struct AIAdvancedConfigEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(L10n.tr("settings.ai.json_edit"))
+                Text(L10n.tr("settings.ai.json_title"))
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button(L10n.tr("settings.ai.json.format")) {
@@ -142,9 +142,14 @@ struct AIAdvancedConfigEditor: View {
             Text(L10n.tr("settings.ai.json_hint"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TextEditor(text: $draft)
-                .font(.system(size: 12, design: .monospaced))
-                .frame(minHeight: 320)
+            ScrollableTextEditor(
+                text: $draft,
+                fontStyle: .monospacedBody,
+                wrapLines: false,
+                showsHorizontalScroller: true,
+                configureEditor: MCPJSONEditorConfiguration.configure
+            )
+            .frame(minHeight: 320)
                 .padding(6)
                 .background(
                     RoundedRectangle(cornerRadius: 8)
