@@ -582,5 +582,19 @@
   "activity.source.petInteraction": "Pet interaction",
   "activity.source.timerFired": "Timer",
   "activity.source.gamePlay": "Mini game",
-  "activity.empty_hint": "Pet behaviors, mood changes and interactions will appear here."
+  "activity.empty_hint": "Pet behaviors, mood changes and interactions will appear here.",
+  "settings.ai.json_edit": "Edit as JSON",
+  "settings.ai.json_hint": "Edit backend, endpoint, model, key, MCP servers, system prompt and remote memory in one document; omitted keys keep their current values. backend is ollama or openai-compatible.",
+  "settings.ai.json.format": "Format",
+  "settings.ai.json.reload": "Reset",
+  "settings.ai.json.cancel": "Cancel",
+  "settings.ai.json.apply": "Save & apply",
+  "settings.ai.json.invalid": "Invalid JSON",
+  "settings.ai.json.object_required": "the top level must be an object { }",
+  "settings.ai.json.bad_backend": "must be ollama or openai-compatible",
+  "settings.ai.json.bad_string": "must be a string",
+  "settings.ai.json.bad_bool": "must be true/false",
+  "settings.ai.json.bad_int": "must be an integer",
+  "settings.ai.json.bad_object": "must be an object { }",
+  "settings.ai.json.status": "Advanced"
 }

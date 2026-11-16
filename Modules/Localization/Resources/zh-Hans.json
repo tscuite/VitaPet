@@ -580,5 +580,19 @@
   "activity.source.petInteraction": "宠物互动",
   "activity.source.timerFired": "定时器",
   "activity.source.gamePlay": "小游戏",
-  "activity.empty_hint": "宠物的行为、心情和互动都会出现在这里。"
+  "activity.empty_hint": "宠物的行为、心情和互动都会出现在这里。",
+  "settings.ai.json_edit": "整段编辑（JSON）",
+  "settings.ai.json_hint": "一次编辑后端、地址、模型、密钥、MCP、系统提示词和远程记忆；省略的键保持当前值不变。backend 可为 ollama 或 openai-compatible。",
+  "settings.ai.json.format": "格式化",
+  "settings.ai.json.reload": "恢复当前值",
+  "settings.ai.json.cancel": "取消",
+  "settings.ai.json.apply": "保存并应用",
+  "settings.ai.json.invalid": "JSON 无效",
+  "settings.ai.json.object_required": "顶层必须是对象 { }",
+  "settings.ai.json.bad_backend": "必须是 ollama 或 openai-compatible",
+  "settings.ai.json.bad_string": "必须是字符串",
+  "settings.ai.json.bad_bool": "必须是 true/false",
+  "settings.ai.json.bad_int": "必须是整数",
+  "settings.ai.json.bad_object": "必须是对象 { }",
+  "settings.ai.json.status": "高级"
 }

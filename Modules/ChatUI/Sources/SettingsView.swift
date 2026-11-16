@@ -246,6 +246,7 @@ public struct SettingsView: View {
     @State private var openAIApiKey: String
     @State private var mcpServersJSON: String
     @State private var mcpServersDraft: String
+    @State private var showAIAdvancedEditor = false
     @State private var aiSystemPrompt: String
     @State private var aiSystemPromptDraft: String
     @State private var showMCPEditor = false
@@ -1168,6 +1169,16 @@ public struct SettingsView: View {
                             action: openAISystemPromptEditor
                         )
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L10n.tr("settings.ai.json_edit"))
+                            .font(.subheadline.weight(.medium))
+                        settingsEditorButton(
+                            status: L10n.tr("settings.ai.json.status"),
+                            description: aiAdvancedConfigSummary,
+                            action: openAIAdvancedEditor
+                        )
+                    }
                 } header: {
                     Text(L10n.settingsAI)
                 } footer: {
@@ -1600,6 +1611,13 @@ public struct SettingsView: View {
         .sheet(isPresented: $showAISystemPromptEditor, onDismiss: resetAISystemPromptDraft) {
             aiSystemPromptEditorSheet
         }
+        .sheet(isPresented: $showAIAdvancedEditor) {
+            AIAdvancedConfigEditor(
+                initialJSON: aiAdvancedConfigJSON,
+                onApply: applyAIAdvancedDraft,
+                onCancel: { showAIAdvancedEditor = false }
+            )
+        }
     }
 
     private var pluginCreatorSheet: some View {
@@ -1978,6 +1996,71 @@ public struct SettingsView: View {
             _ = performSave()
         }
         return true
+    }
+
+    private var aiAdvancedConfigJSON: String {
+        AIAdvancedConfigJSON.encode(
+            .init(
+                backend: aiBackend.rawValue,
+                endpoint: ollamaEndpoint,
+                model: ollamaModel,
+                apiKey: openAIApiKey,
+                systemPrompt: aiSystemPrompt,
+                mcpServersJSON: mcpServersJSON,
+                memoryEnabled: memoryWorkerEnabled,
+                memoryEndpoint: memoryWorkerEndpoint,
+                memoryAuthMode: memoryWorkerAuthMode,
+                memorySecret: memoryWorkerSecret,
+                memoryScope: memoryWorkerScope,
+                memoryQueryLimit: memoryWorkerQueryLimit
+            )
+        )
+    }
+
+    private var aiAdvancedConfigSummary: String {
+        String(
+            format: L10n.tr("settings.ai.json.summary"),
+            aiBackend == .ollama ? "Ollama" : "OpenAI",
+            ollamaModel.isEmpty ? aiBackend.defaultModel : ollamaModel,
+            memoryWorkerEnabled ? L10n.tr("settings.ai.json.memory_on") : L10n.tr("settings.ai.json.memory_off")
+        )
+    }
+
+    private func openAIAdvancedEditor() {
+        showAIAdvancedEditor = true
+    }
+
+    /// Applies the JSON patch to the form state and routes through the normal
+    /// save paths; returns a localized error for the sheet to display.
+    private func applyAIAdvancedDraft(_ draft: String) -> String? {
+        let parsed = AIAdvancedConfigJSON.parse(draft)
+        if let message = parsed.error {
+            return message
+        }
+        guard let patch = parsed.patch else { return nil }
+        if let backendText = patch.backend, let mapped = AIEngine.AIBackend(rawValue: backendText) {
+            aiBackend = mapped
+            ollamaModel = AIModelSelection.resolvedModel(ollamaModel, for: mapped)
+        }
+        if let endpoint = patch.endpoint { ollamaEndpoint = endpoint }
+        if let model = patch.model { ollamaModel = model }
+        if let apiKey = patch.apiKey { openAIApiKey = apiKey }
+        if let systemPrompt = patch.systemPrompt { aiSystemPrompt = systemPrompt }
+        if let servers = patch.mcpServersJSON { mcpServersJSON = servers }
+        if patch.touchedAIKeys {
+            scheduleAIConfigSave(immediate: true)
+        }
+        if patch.memoryEnabled != nil { memoryWorkerEnabled = patch.memoryEnabled ?? false }
+        if let endpoint = patch.memoryEndpoint { memoryWorkerEndpoint = endpoint }
+        if let authMode = patch.memoryAuthMode { memoryWorkerAuthMode = authMode }
+        if let secret = patch.memorySecret { memoryWorkerSecret = secret }
+        if let scope = patch.memoryScope { memoryWorkerScope = scope }
+        if let limit = patch.memoryQueryLimit { memoryWorkerQueryLimit = limit }
+        if patch.touchedMemoryKeys {
+            saveAIMemoryConfig(immediate: true)
+        }
+        showAIAdvancedEditor = false
+        return nil
     }
 
     private func openMCPEditor() {
