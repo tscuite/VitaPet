@@ -509,7 +509,9 @@ final class PetInteractionManager {
 
         for (index, pet) in pets.dropFirst().enumerated() {
             let delay = Double(index + 1) * 0.45
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            // Explicit [leader] mirrors the inner [weak leader]: the outer closure
+            // forwards the reference without outliving the follow animation.
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [leader] in
                 pet.setTrackingTarget { [weak leader] in
                     leader?.windowCenter
                 }
