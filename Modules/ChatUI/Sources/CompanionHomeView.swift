@@ -256,6 +256,7 @@ public struct CompanionHomeView: View {
                 Text("\(value)")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .monospacedDigit()
+                    .foregroundStyle(value >= 40 ? Color.primary : value >= 25 ? Color.orange : Color.red)
             }
             HomeGauge(value: Double(value), tint: color, height: 6)
         }

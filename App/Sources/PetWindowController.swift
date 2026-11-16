@@ -1969,6 +1969,10 @@ private final class PetBubbleView: NSView {
     private let tailHeight: CGFloat = 8
     private let padding = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
 
+    /// Long AI replies arrive as a single string; without a wrap width the bubble
+    /// would stretch across the screen. Wrap at this width instead.
+    private let maxTextWidth: CGFloat = 260
+
     init(text: String) {
         self.textField = NSTextField(labelWithString: text)
         super.init(frame: .zero)
@@ -1982,6 +1986,15 @@ private final class PetBubbleView: NSView {
         textField.isBezeled = false
         textField.isEditable = false
         textField.sizeToFit()
+        if textField.frame.width > maxTextWidth {
+            let cell = textField.cell
+            cell?.truncatesLastVisibleLine = false
+            cell?.wraps = true
+            let wrapped = cell?.cellSize(
+                forBounds: NSRect(x: 0, y: 0, width: maxTextWidth, height: .greatestFiniteMagnitude)
+            ) ?? NSSize(width: maxTextWidth, height: textField.frame.height)
+            textField.setFrameSize(NSSize(width: maxTextWidth, height: ceil(wrapped.height)))
+        }
 
         let size = CGSize(
             width: textField.frame.width + padding.left + padding.right,
