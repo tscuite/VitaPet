@@ -13,83 +13,6 @@ public struct StatisticsView: View {
         let count: Int
     }
 
-    private static let behaviorDisplayNames: [String: String] = [
-        "idle": "发呆",
-        "walk": "散步",
-        "run": "跑步",
-        "sleep": "睡觉",
-        "eat": "吃东西",
-        "drink": "喝水",
-        "sit": "坐着",
-        "play": "玩耍",
-        "dance": "跳舞",
-        "groom": "梳理",
-        "chat": "聊天",
-        "read": "阅读",
-        "write": "写作",
-        "type": "打字",
-        "think": "思考",
-        "react": "反应",
-        "celebrate": "庆祝",
-        "yawn": "打哈欠",
-        "stretch": "伸懒腰",
-        "bounce": "蹦跳",
-        "roll": "打滚",
-        "spin": "旋转",
-        "love": "撒娇",
-        "shy": "害羞",
-        "angry": "生气",
-        "sad": "伤心",
-        "confused": "困惑",
-        "scared": "害怕",
-        "climb": "攀爬",
-        "wave": "招手",
-        "punch": "打拳",
-        "nod": "点头",
-        "sneeze": "打喷嚏",
-        "scratch": "挠痒",
-        "lookAround": "张望",
-        "alert": "警觉",
-        "follow": "跟随",
-        "listen": "倾听",
-        "cheer": "欢呼",
-        "phone": "打电话",
-        "gift": "送礼物",
-        "peek": "偷看",
-        "drag": "被拖拽",
-        "blink": "眨眼",
-        "sniff": "闻闻",
-        "tailWag": "摇尾巴",
-        "pawTap": "拍爪",
-        "pounce": "扑跃",
-        "crouch": "蹲伏",
-        "crawl": "爬行",
-        "nap": "打盹",
-        "dream": "做梦",
-        "beg": "求关注",
-        "nuzzle": "蹭蹭",
-        "surprised": "惊喜",
-        "blush": "脸红",
-        "proud": "得意",
-        "melt": "软趴趴",
-        "sing": "唱歌",
-        "meditate": "冥想",
-        "coffee": "喝咖啡",
-        "snack": "吃零食",
-        "stargaze": "看星星",
-        "sparkle": "闪光",
-        "slide": "滑步",
-        "pawReach": "伸爪",
-        "guard": "警戒",
-        "danceCombo": "连舞",
-        "somersaultCombo": "翻跟头连招",
-        "boxingCombo": "拳击连招",
-        "parkourCombo": "跑酷连招",
-        "partyCombo": "派对表演",
-        "trainingCombo": "训练连招",
-        "joySpinCombo": "开心转圈",
-    ]
-
     public init(
         statisticsViewModel: StatisticsViewModel = StatisticsViewModel()
     ) {
@@ -98,112 +21,31 @@ public struct StatisticsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Picker("时间范围", selection: $statisticsViewModel.selectedDays) {
-                Text("最近 7 天").tag(7)
-                Text("最近 30 天").tag(30)
+            Picker(L10n.tr("stats.range.label"), selection: $statisticsViewModel.selectedDays) {
+                Text(L10n.tr("stats.range.7")).tag(7)
+                Text(L10n.tr("stats.range.30")).tag(30)
             }
             .pickerStyle(.segmented)
+            .frame(width: 240)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    statisticsSection("心情曲线", subtitle: "纵轴 0-100 表示心情值，横轴为时间") {
-                        if statisticsViewModel.moodHistory.isEmpty {
-                            emptyPlaceholder("暂无心情数据，点击宠物可产生心情变化")
-                        } else {
-                            Chart {
-                                ForEach(statisticsViewModel.moodHistory) { point in
-                                    LineMark(
-                                        x: .value("时间", point.timestamp),
-                                        y: .value("心情值", point.happiness)
-                                    )
-                                    .foregroundStyle(by: .value("宠物", point.petName))
-                                    .interpolationMethod(.catmullRom)
-
-                                    PointMark(
-                                        x: .value("时间", point.timestamp),
-                                        y: .value("心情值", point.happiness)
-                                    )
-                                    .foregroundStyle(by: .value("宠物", point.petName))
-                                    .symbolSize(20)
-                                }
-                            }
-                            .chartYScale(domain: 0 ... 100)
-                            .chartYAxisLabel("心情值")
-                            .chartXAxis {
-                                AxisMarks(values: .automatic) { _ in
-                                    AxisGridLine()
-                                    AxisValueLabel(format: .dateTime.month().day().hour().minute())
-                                }
-                            }
-                            .frame(height: 220)
-                        }
-                    }
-
-                    statisticsSection("宠物行为分布", subtitle: "按行为统计宠物状态切换次数") {
-                        if statisticsViewModel.behaviorCounts.isEmpty {
-                            emptyPlaceholder("暂无宠物行为数据")
-                        } else {
-                            Chart {
-                                ForEach(statisticsViewModel.behaviorCounts) { item in
-                                    BarMark(
-                                        x: .value("行为", Self.localizedBehavior(item.state)),
-                                        y: .value("次数", item.count)
-                                    )
-                                    .foregroundStyle(by: .value("宠物", item.petName))
-                                    .annotation(position: .top, alignment: .center) {
-                                        Text("\(item.count)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .chartYAxisLabel("次数")
-                            .chartXAxis {
-                                AxisMarks { _ in
-                                    AxisValueLabel()
-                                        .font(.caption)
-                                }
-                            }
-                            .frame(height: 220)
-                        }
-                    }
-
-                    statisticsSection("每日互动统计", subtitle: "按点击、互动、游戏统计每日活动") {
-                        if statisticsViewModel.dailyInteractions.isEmpty {
-                            emptyPlaceholder("暂无每日互动数据")
-                        } else {
-                            Chart {
-                                ForEach(dailyInteractionChartItems) { item in
-                                    BarMark(
-                                        x: .value("日期", Self.shortDate(item.date)),
-                                        y: .value("次数", item.count)
-                                    )
-                                    .foregroundStyle(by: .value("类型", item.category))
-                                }
-                            }
-                            .chartForegroundStyleScale([
-                                "点击": Color.blue,
-                                "互动": Color.green,
-                                "游戏": Color.purple,
-                            ])
-                            .chartYAxisLabel("次数")
-                            .frame(height: 220)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 18) {
+                    moodSection
+                    behaviorSection
+                    interactionSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 8)
-            }
-
-            if statisticsViewModel.isLoading {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
+                .overlay {
+                    if statisticsViewModel.isLoading {
+                        ProgressView()
+                            .controlSize(.large)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
-        .padding(20)
+        .padding(24)
         .frame(minWidth: 580, minHeight: 520)
         .navigationTitle(L10n.menuStatistics)
         .task {
@@ -216,24 +58,122 @@ public struct StatisticsView: View {
         }
     }
 
+    // MARK: Sections
+
+    private var moodSection: some View {
+        sectionCard("stats.mood.title", subtitleKey: "stats.mood.subtitle", systemImage: "heart.text.square") {
+            if statisticsViewModel.moodHistory.isEmpty {
+                emptyPlaceholder(L10n.tr("stats.mood.empty"))
+            } else {
+                Chart {
+                    ForEach(statisticsViewModel.moodHistory) { point in
+                        LineMark(
+                            x: .value(L10n.tr("stats.mood.title"), point.timestamp),
+                            y: .value(L10n.tr("stats.axis.mood"), point.happiness)
+                        )
+                        .foregroundStyle(by: .value(L10n.tr("home.pet"), point.petName))
+                        .interpolationMethod(.catmullRom)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    }
+                }
+                .chartYScale(domain: 0 ... 100)
+                .chartYAxisLabel(L10n.tr("stats.axis.mood"))
+                .chartXAxis {
+                    AxisMarks(values: .automatic) { _ in
+                        AxisGridLine()
+                        AxisValueLabel(format: .dateTime.month().day().hour())
+                    }
+                }
+                .frame(height: 220)
+            }
+        }
+    }
+
+    private var behaviorSection: some View {
+        sectionCard("stats.behavior.title", subtitleKey: "stats.behavior.subtitle", systemImage: "pawprint") {
+            if statisticsViewModel.behaviorCounts.isEmpty {
+                emptyPlaceholder(L10n.tr("stats.behavior.empty"))
+            } else {
+                Chart {
+                    ForEach(statisticsViewModel.behaviorCounts) { item in
+                        BarMark(
+                            x: .value(L10n.tr("stats.behavior.title"), Self.localizedBehavior(item.state)),
+                            y: .value(L10n.tr("stats.axis.count"), item.count)
+                        )
+                        .foregroundStyle(by: .value(L10n.tr("home.pet"), item.petName))
+                        .cornerRadius(4)
+                        .annotation(position: .top, alignment: .center) {
+                            Text(Self.countLabel(item.count))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .chartYAxisLabel(L10n.tr("stats.axis.count"))
+                .chartXAxis {
+                    AxisMarks { _ in
+                        AxisValueLabel()
+                            .font(.caption2)
+                    }
+                }
+                .frame(height: 240)
+            }
+        }
+    }
+
+    private var interactionSection: some View {
+        sectionCard("stats.interaction.title", subtitleKey: "stats.interaction.subtitle", systemImage: "calendar.day.timeline.left") {
+            if statisticsViewModel.dailyInteractions.isEmpty {
+                emptyPlaceholder(L10n.tr("stats.interaction.empty"))
+            } else {
+                Chart {
+                    ForEach(dailyInteractionChartItems) { item in
+                        BarMark(
+                            x: .value(L10n.tr("stats.interaction.title"), Self.shortDate(item.date)),
+                            y: .value(L10n.tr("stats.axis.count"), item.count)
+                        )
+                        .foregroundStyle(by: .value(L10n.tr("stats.series.autonomous"), item.category))
+                        .cornerRadius(3)
+                    }
+                }
+                .chartForegroundStyleScale([
+                    L10n.tr("stats.series.clicks"): Color.blue,
+                    L10n.tr("stats.series.games"): Color.purple,
+                    L10n.tr("stats.series.autonomous"): Color.teal,
+                ])
+                .chartYAxisLabel(L10n.tr("stats.axis.count"))
+                .frame(height: 220)
+            }
+        }
+    }
+
+    // MARK: Pieces
+
     @ViewBuilder
-    private func statisticsSection<Content: View>(
-        _ title: String,
-        subtitle: String? = nil,
+    private func sectionCard<Content: View>(
+        _ titleKey: String,
+        subtitleKey: String,
+        systemImage: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            Label(L10n.tr(titleKey), systemImage: systemImage)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+            Text(L10n.tr(subtitleKey))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             content()
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08))
+        )
     }
 
     @ViewBuilder
@@ -255,16 +195,24 @@ public struct StatisticsView: View {
         return "\(parts[1])/\(parts[2])"
     }
 
+    private static func countLabel(_ count: Int) -> String {
+        count >= 1_000_000 ? String(format: "%.1fM", Double(count) / 1_000_000)
+            : count >= 1_000 ? String(format: "%.1fk", Double(count) / 1_000)
+            : "\(count)"
+    }
+
     private static func localizedBehavior(_ state: String) -> String {
-        behaviorDisplayNames[state] ?? state
+        state == StatisticsViewModel.otherBehaviorState
+            ? L10n.tr("stats.behavior.other")
+            : L10n.tr("stats.behavior.\(state)")
     }
 
     private var dailyInteractionChartItems: [DailyInteractionChartItem] {
         statisticsViewModel.dailyInteractions.flatMap { item in
             [
-                DailyInteractionChartItem(date: item.date, category: "点击", count: item.clicks),
-                DailyInteractionChartItem(date: item.date, category: "互动", count: item.interactions),
-                DailyInteractionChartItem(date: item.date, category: "游戏", count: item.games),
+                DailyInteractionChartItem(date: item.date, category: L10n.tr("stats.series.clicks"), count: item.clicks),
+                DailyInteractionChartItem(date: item.date, category: L10n.tr("stats.series.games"), count: item.games),
+                DailyInteractionChartItem(date: item.date, category: L10n.tr("stats.series.autonomous"), count: item.interactions),
             ]
             .filter { $0.count > 0 }
         }
