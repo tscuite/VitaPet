@@ -53,6 +53,9 @@ public final class PetWindowController: NSWindowController {
     var onMoodChange: ((String, String, Int, Int, String) -> Void)?
     var onBehaviorChange: ((String, String, String) -> Void)?
     var onPetClick: ((String, String, String) -> Void)?
+    /// Opens the hotkey quick-chat bar preselected to this pet, instead of
+    /// the full chat window.
+    var onQuickChatRequested: ((UUID) -> Void)?
     var onCareRequested: ((CareAction) -> Void)?
     private var bubbleTexts: [String] {
         loadBubbleTexts(key: "bubbleTexts")
@@ -760,7 +763,7 @@ public final class PetWindowController: NSWindowController {
         case .pat: onCareRequested?(.pat)
         case .rest: onCareRequested?(.rest)
         case .home: chatController.showCompanionHome(forPetId: petID)
-        case .chat: chatController.showChat(forPetId: petID)
+        case .chat: onQuickChatRequested?(petID)
         }
     }
 

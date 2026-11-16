@@ -1945,8 +1945,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VitaPet", isDirectory: true)
             .path
-        // ~/Library 和 ~/.Trash 是系统/应用缓存的抖动源(Safari、Spotlight、Biome、各 App 缓存),
-        // 对宠物毫无意义却能贡献每天数十万条 fileChanged; 构建/依赖目录由 FSEventsMonitor 默认组件过滤处理。
+        // ~/Library、~/.Trash 和 ~/.config 是系统/应用缓存的抖动源(Safari、Spotlight、Biome、
+        // 各 App 缓存,以及 pi 等工具持续写的会话/状态文件——实测可占 home 事件 90%+),
+        // 对宠物毫无意义; 宠物行为与用量统计都不消费它们。构建/依赖目录由 FSEventsMonitor 默认组件过滤处理。
         let homeDirectory = NSHomeDirectory()
         fsEventsMonitor = FSEventsMonitor(
             paths: [homeDirectory],
@@ -1954,6 +1955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 applicationSupportRoot,
                 (homeDirectory as NSString).appendingPathComponent("Library"),
                 (homeDirectory as NSString).appendingPathComponent(".Trash"),
+                (homeDirectory as NSString).appendingPathComponent(".config"),
             ]
         )
         // 辅助功能权限不再启动时申请：需要窗口感知/吸附时再去系统设置里手动授权
@@ -3066,6 +3068,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     )
                 )
             }
+        }
+        controller.onQuickChatRequested = { [weak self] petId in
+            guard let self, !self.terminationInProgress else { return }
+            self.inputBarController.preselectPets([petId])
+            let conversations = self.chatViewModel.conversations.map {
+                (id: $0.id, title: $0.title, type: $0.type.rawValue)
+            }
+            let target = "single_\(petId.uuidString)"
+            self.inputBarController.configureConversations(
+                conversations,
+                selectedId: conversations.first(where: { $0.id == target })?.id
+            )
+            self.inputBarController.show()
         }
         controller.onPetClick = { [weak self] petId, petName, type in
             self?.enqueuePersistenceWrite("record pet click") { databaseManager in
