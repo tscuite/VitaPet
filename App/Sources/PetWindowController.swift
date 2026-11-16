@@ -560,7 +560,9 @@ public final class PetWindowController: NSWindowController {
         hasDragged = false
         recentDragPositions = []
 
-        Task {
+        // Explicit strong capture: click/drag handling must finish even if the last
+        // external reference goes away mid-click (inner work item stays [weak self]).
+        Task { [self] in
             _ = await stateMachine.handleTrigger(.custom("drag_end"), mood: await petMood.level)
 
             await MainActor.run {
