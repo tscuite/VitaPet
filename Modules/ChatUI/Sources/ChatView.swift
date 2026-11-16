@@ -81,6 +81,16 @@ public struct ChatView: View {
                         .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
                 }
                 .disabled(sendDisabled)
+                .onKeyPress(.return, phases: .down) { press in
+                    // Plain Return sends; modifier combos fall through so
+                    // multi-line input and the Cmd+Return shortcut still work.
+                    guard press.modifiers.isEmpty,
+                          !viewModel.isCurrentConversationStreaming,
+                          !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    else { return .ignored }
+                    viewModel.sendMessage()
+                    return .handled
+                }
 
             Button {
                 if viewModel.isCurrentConversationStreaming {
@@ -105,7 +115,7 @@ public struct ChatView: View {
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: [.command])
             .disabled(!sendActionEnabled)
-            .help(viewModel.isCurrentConversationStreaming ? "停止生成 (⌘⏎)" : L10n.chatSend + " (⌘⏎)")
+            .help(viewModel.isCurrentConversationStreaming ? "停止生成 (⌘⏎)" : L10n.chatSend + " (⏎)")
         }
         .padding(10)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.92), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
