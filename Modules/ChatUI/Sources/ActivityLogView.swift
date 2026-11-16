@@ -5,6 +5,22 @@ import SwiftUI
 public struct ActivityLogView: View {
     @State private var activityLogViewModel: ActivityLogViewModel
 
+    /// Icon + tint per event source; raw source string doubles as the l10n key suffix.
+    private static let sourceStyles: [String: (symbol: String, tint: Color)] = [
+        "appActivated": ("house.fill", .blue),
+        "appDeactivated": ("arrow.uturn.left", .blue),
+        "clipboardChanged": ("doc.on.doc", .teal),
+        "custom": ("sparkles", .purple),
+        "fileChanged": ("folder.badge.gearshape", .brown),
+        "moodChange": ("heart.fill", .pink),
+        "petBehavior": ("pawprint", .orange),
+        "petClick": ("hand.tap.fill", .green),
+        "petInteraction": ("person.2.fill", .indigo),
+        "timerFired": ("timer", .secondary),
+        "gamePlay": ("gamecontroller", .green),
+    ]
+    private static let fallbackStyle = (symbol: "gearshape", tint: Color.secondary)
+
     public init(
         activityLogViewModel: ActivityLogViewModel = ActivityLogViewModel(loadEvents: { _, _ in [] })
     ) {
@@ -15,7 +31,7 @@ public struct ActivityLogView: View {
         List {
             if let errorMessage = activityLogViewModel.errorMessage {
                 Section {
-                    Text(errorMessage)
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.red)
                         .padding(.vertical, 6)
@@ -24,35 +40,16 @@ public struct ActivityLogView: View {
 
             Section(L10n.activityLogRecent) {
                 if activityLogViewModel.events.isEmpty, !activityLogViewModel.isLoading {
-                    Text(L10n.activityLogEmpty)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
+                    ContentUnavailableView(
+                        L10n.activityLogEmpty,
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text(L10n.tr("activity.empty_hint"))
+                    )
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 24)
                 } else {
                     ForEach(activityLogViewModel.events) { entry in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(
-                                    entry.timestamp,
-                                    format: Date.FormatStyle(
-                                        date: .numeric,
-                                        time: .standard
-                                    )
-                                )
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-
-                                Text(entry.source)
-                                    .font(.headline)
-                            }
-
-                            Text(entry.summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .lineLimit(3)
-                        }
-                        .padding(.vertical, 6)
+                        row(entry)
                     }
 
                     if activityLogViewModel.isLoading {
@@ -80,5 +77,41 @@ public struct ActivityLogView: View {
                 await activityLogViewModel.refresh()
             }
         }
+    }
+
+    private func row(_ entry: ActivityLogViewModel.EventEntry) -> some View {
+        let style = Self.sourceStyles[entry.source] ?? Self.fallbackStyle
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: style.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(style.tint)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7).fill(style.tint.opacity(0.13)))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Self.localizedSource(entry.source))
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Spacer(minLength: 8)
+                    Text(entry.timestamp, format: .relative(presentation: .named))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help(entry.timestamp.formatted(date: .long, time: .standard))
+                }
+                Text(entry.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+            }
+            .padding(.vertical, 2)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func localizedSource(_ source: String) -> String {
+        let key = "activity.source.\(source)"
+        let localized = L10n.tr(key)
+        return localized == key ? source : localized
     }
 }

@@ -570,5 +570,17 @@
   "stats.behavior.partyCombo": "Party combo",
   "stats.behavior.trainingCombo": "Training combo",
   "stats.behavior.joySpinCombo": "Joy spin",
-  "stats.range.label": "Range"
+  "stats.range.label": "Range",
+  "activity.source.appActivated": "App switch",
+  "activity.source.appDeactivated": "App background",
+  "activity.source.clipboardChanged": "Clipboard change",
+  "activity.source.custom": "Custom event",
+  "activity.source.fileChanged": "File change",
+  "activity.source.moodChange": "Mood change",
+  "activity.source.petBehavior": "Pet behavior",
+  "activity.source.petClick": "Pet click",
+  "activity.source.petInteraction": "Pet interaction",
+  "activity.source.timerFired": "Timer",
+  "activity.source.gamePlay": "Mini game",
+  "activity.empty_hint": "Pet behaviors, mood changes and interactions will appear here."
 }

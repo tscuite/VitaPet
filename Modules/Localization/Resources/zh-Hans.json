@@ -568,5 +568,17 @@
   "stats.behavior.partyCombo": "派对表演",
   "stats.behavior.trainingCombo": "训练连招",
   "stats.behavior.joySpinCombo": "开心转圈",
-  "stats.range.label": "时间范围"
+  "stats.range.label": "时间范围",
+  "activity.source.appActivated": "应用切换",
+  "activity.source.appDeactivated": "应用切走",
+  "activity.source.clipboardChanged": "剪贴板变化",
+  "activity.source.custom": "自定义事件",
+  "activity.source.fileChanged": "文件变化",
+  "activity.source.moodChange": "心情变化",
+  "activity.source.petBehavior": "宠物行为",
+  "activity.source.petClick": "点击宠物",
+  "activity.source.petInteraction": "宠物互动",
+  "activity.source.timerFired": "定时器",
+  "activity.source.gamePlay": "小游戏",
+  "activity.empty_hint": "宠物的行为、心情和互动都会出现在这里。"
 }
