@@ -709,21 +709,30 @@ public final class PetWindowController: NSWindowController {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        menu.addItem(makeContextItem(title: "🏡 \(L10n.tr("home.title"))", action: #selector(PetMenuTarget.home), represented: PetMenuTarget.Action.home))
+        // SF Symbol images keep the context menu visually consistent with the
+        // status bar menu and the pet home's care tiles (same symbol set).
+        menu.addItem(makeContextItem(title: L10n.tr("home.title"), symbol: "house.fill",
+                                     action: #selector(PetMenuTarget.home), represented: PetMenuTarget.Action.home))
         menu.addItem(.separator())
-        menu.addItem(makeContextItem(title: "🍖 \(L10n.menuFeedPet)", action: #selector(PetMenuTarget.feed), represented: PetMenuTarget.Action.feed))
-        menu.addItem(makeContextItem(title: "🎾 \(L10n.menuPlayWithPet)", action: #selector(PetMenuTarget.play), represented: PetMenuTarget.Action.play))
-        menu.addItem(makeContextItem(title: "🤚 \(L10n.menuPatPet)", action: #selector(PetMenuTarget.pat), represented: PetMenuTarget.Action.pat))
-        menu.addItem(makeContextItem(title: "🌙 \(L10n.tr("home.action.rest"))", action: #selector(PetMenuTarget.rest), represented: PetMenuTarget.Action.rest))
+        menu.addItem(makeContextItem(title: L10n.menuFeedPet, symbol: "carrot.fill",
+                                     action: #selector(PetMenuTarget.feed), represented: PetMenuTarget.Action.feed))
+        menu.addItem(makeContextItem(title: L10n.menuPlayWithPet, symbol: "tennisball.fill",
+                                     action: #selector(PetMenuTarget.play), represented: PetMenuTarget.Action.play))
+        menu.addItem(makeContextItem(title: L10n.menuPatPet, symbol: "hand.raised.fingers.spread.fill",
+                                     action: #selector(PetMenuTarget.pat), represented: PetMenuTarget.Action.pat))
+        menu.addItem(makeContextItem(title: L10n.tr("home.action.rest"), symbol: "moon.zzz.fill",
+                                     action: #selector(PetMenuTarget.rest), represented: PetMenuTarget.Action.rest))
         menu.addItem(.separator())
 
-        let moodTitle = "❤️ \(L10n.menuPetMood): \(currentMoodLevelValue.emoji) \(currentHappinessValue)"
+        let moodTitle = "\(L10n.menuPetMood): \(currentMoodLevelValue.emoji) \(currentHappinessValue)"
         let moodItem = NSMenuItem(title: moodTitle, action: nil, keyEquivalent: "")
+        moodItem.image = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)
         moodItem.isEnabled = false
         menu.addItem(moodItem)
         menu.addItem(.separator())
 
-        menu.addItem(makeContextItem(title: "💬 \(L10n.menuChat)", action: #selector(PetMenuTarget.chat), represented: PetMenuTarget.Action.chat))
+        menu.addItem(makeContextItem(title: L10n.menuChat, symbol: "bubble.left",
+                                     action: #selector(PetMenuTarget.chat), represented: PetMenuTarget.Action.chat))
 
         let target = PetMenuTarget { [weak self] action in
             self?.handleContextMenuAction(action)
@@ -737,8 +746,9 @@ public final class PetWindowController: NSWindowController {
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
 
-    private func makeContextItem(title: String, action: Selector, represented: PetMenuTarget.Action) -> NSMenuItem {
+    private func makeContextItem(title: String, symbol: String, action: Selector, represented: PetMenuTarget.Action) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.representedObject = represented
         return item
     }
