@@ -473,5 +473,9 @@
     "A bit lonely...",
     "No one plays with me...",
     "Miss you..."
-  ]
+  ],
+  "home.care_title": "Care time",
+  "home.focus_paused": "Paused",
+  "home.journal_today": "Today",
+  "home.journal_yesterday": "Yesterday"
 }
