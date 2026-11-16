@@ -47,6 +47,7 @@ public struct StatisticsView: View {
         }
         .padding(24)
         .frame(minWidth: 580, minHeight: 520)
+        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(L10n.menuStatistics)
         .task {
             await statisticsViewModel.refresh()

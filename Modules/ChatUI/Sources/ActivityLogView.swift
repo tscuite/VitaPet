@@ -72,6 +72,7 @@ public struct ActivityLogView: View {
             }
         }
         .listStyle(.inset)
+        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(L10n.activityLogTitle)
         .frame(minWidth: 480, minHeight: 420)
         .task {

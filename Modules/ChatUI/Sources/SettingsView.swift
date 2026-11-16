@@ -506,6 +506,9 @@ public struct SettingsView: View {
             settingsList
         }
         .frame(minWidth: 720, minHeight: 560)
+        // The chat window can be translucent (clear NSWindow background); every
+        // page must paint its own base so it never shows the desktop through.
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var settingsSidebar: some View {
