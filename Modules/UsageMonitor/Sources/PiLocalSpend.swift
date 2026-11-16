@@ -48,6 +48,12 @@ actor PiLocalSpend {
     static let maxFileBytes = 64 * 1024 * 1024
     static let maxLineBytes = 1024 * 1024
     static let maxRecords = 50_000
+    /// One pass must cover a realistic session tree (~710 MiB locally, growing):
+    /// at the old 64 MiB cap the ledger only crawled ~9% per refresh and every
+    /// restart reset the in-memory cache, so the 30-day window showed a fraction
+    /// of the real spend for 5-55 minutes. A full pass costs ~15 s CPU once;
+    /// later passes only rescan changed files.
+    static let maxPassBytes = 1024 * 1024 * 1024
     private var root: URL?
     private var cache: [URL: Cached] = [:]
     private struct Record {
@@ -67,7 +73,7 @@ actor PiLocalSpend {
     }
 
     func fetch(home: URL, env: [String: String], now: Date = Date(), calendar: Calendar = .current,
-               byteBudget: Int = maxFileBytes) throws -> UsageFetchResult {
+               byteBudget: Int = maxPassBytes) throws -> UsageFetchResult {
         try Task.checkCancellation()
         let agent = try UsagePiCredentials.directory(home: home, env: env)
         let directory = try sessionDirectory(agent: agent, home: home, env: env).resolvingSymlinksInPath().standardizedFileURL
@@ -117,7 +123,7 @@ actor PiLocalSpend {
             cachedRecords -= oldCount
             guard file.info.st_size <= remaining else { incomplete = true; continue }
             remaining -= Int(file.info.st_size)
-            // ponytail: rescan changed files, at most 64 MiB/pass; add append cursors if large active logs dominate.
+            // Rescan changed files only; the pass budget bounds fresh work (see maxPassBytes).
             let scanned = try Self.scan(file.url, metadata: file.info, recordLimit: Self.maxRecords - cachedRecords)
             cache[file.url] = scanned
             cachedRecords += scanned.records.count
