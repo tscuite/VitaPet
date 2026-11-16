@@ -1088,6 +1088,10 @@ public struct SettingsView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Spacer()
+                        Button(L10n.tr("settings.ai.json_edit")) {
+                            openAIAdvancedEditor()
+                        }
+                        .buttonStyle(.bordered)
                         Button(L10n.settingsAITestConnection) {
                             guard scheduleAIConfigSave(immediate: true) else { return }
                             liveAIStatus = .connecting
@@ -1167,16 +1171,6 @@ public struct SettingsView: View {
                             status: AISystemPromptSummary.statusText(for: aiSystemPrompt),
                             description: AISystemPromptSummary.descriptionText(for: aiSystemPrompt),
                             action: openAISystemPromptEditor
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L10n.tr("settings.ai.json_edit"))
-                            .font(.subheadline.weight(.medium))
-                        settingsEditorButton(
-                            status: L10n.tr("settings.ai.json.status"),
-                            description: aiAdvancedConfigSummary,
-                            action: openAIAdvancedEditor
                         )
                     }
                 } header: {
@@ -2006,23 +2000,8 @@ public struct SettingsView: View {
                 model: ollamaModel,
                 apiKey: openAIApiKey,
                 systemPrompt: aiSystemPrompt,
-                mcpServersJSON: mcpServersJSON,
-                memoryEnabled: memoryWorkerEnabled,
-                memoryEndpoint: memoryWorkerEndpoint,
-                memoryAuthMode: memoryWorkerAuthMode,
-                memorySecret: memoryWorkerSecret,
-                memoryScope: memoryWorkerScope,
-                memoryQueryLimit: memoryWorkerQueryLimit
+                mcpServersJSON: mcpServersJSON
             )
-        )
-    }
-
-    private var aiAdvancedConfigSummary: String {
-        String(
-            format: L10n.tr("settings.ai.json.summary"),
-            aiBackend == .ollama ? "Ollama" : "OpenAI",
-            ollamaModel.isEmpty ? aiBackend.defaultModel : ollamaModel,
-            memoryWorkerEnabled ? L10n.tr("settings.ai.json.memory_on") : L10n.tr("settings.ai.json.memory_off")
         )
     }
 
@@ -2049,15 +2028,6 @@ public struct SettingsView: View {
         if let servers = patch.mcpServersJSON { mcpServersJSON = servers }
         if patch.touchedAIKeys {
             scheduleAIConfigSave(immediate: true)
-        }
-        if patch.memoryEnabled != nil { memoryWorkerEnabled = patch.memoryEnabled ?? false }
-        if let endpoint = patch.memoryEndpoint { memoryWorkerEndpoint = endpoint }
-        if let authMode = patch.memoryAuthMode { memoryWorkerAuthMode = authMode }
-        if let secret = patch.memorySecret { memoryWorkerSecret = secret }
-        if let scope = patch.memoryScope { memoryWorkerScope = scope }
-        if let limit = patch.memoryQueryLimit { memoryWorkerQueryLimit = limit }
-        if patch.touchedMemoryKeys {
-            saveAIMemoryConfig(immediate: true)
         }
         showAIAdvancedEditor = false
         return nil

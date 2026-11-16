@@ -1,8 +1,8 @@
 import Localization
 import SwiftUI
 
-/// One-shot JSON editing for the whole AI configuration (backend, endpoint,
-/// model, key, MCP servers, system prompt and the remote-memory worker).
+/// One-shot JSON editing for the AI configuration (backend, endpoint, model,
+/// key, MCP servers, system prompt). Remote memory has its own section.
 /// The JSON is a patch: keys that are absent keep their current values.
 enum AIAdvancedConfigJSON {
     struct Snapshot {
@@ -12,12 +12,6 @@ enum AIAdvancedConfigJSON {
         var apiKey: String
         var systemPrompt: String
         var mcpServersJSON: String
-        var memoryEnabled: Bool
-        var memoryEndpoint: String
-        var memoryAuthMode: String
-        var memorySecret: String
-        var memoryScope: String
-        var memoryQueryLimit: Int
     }
 
     struct Patch {
@@ -27,14 +21,7 @@ enum AIAdvancedConfigJSON {
         var apiKey: String?
         var systemPrompt: String?
         var mcpServersJSON: String?
-        var memoryEnabled: Bool?
-        var memoryEndpoint: String?
-        var memoryAuthMode: String?
-        var memorySecret: String?
-        var memoryScope: String?
-        var memoryQueryLimit: Int?
         var touchedAIKeys = false
-        var touchedMemoryKeys = false
     }
 
     static func encode(_ snapshot: Snapshot) -> String {
@@ -48,14 +35,6 @@ enum AIAdvancedConfigJSON {
         if let servers = Self.jsonValue(fromJSONText: snapshot.mcpServersJSON) {
             root["mcpServers"] = servers
         }
-        root["memory"] = [
-            "enabled": snapshot.memoryEnabled,
-            "endpoint": snapshot.memoryEndpoint,
-            "authMode": snapshot.memoryAuthMode,
-            "secret": snapshot.memorySecret,
-            "scope": snapshot.memoryScope,
-            "queryLimit": snapshot.memoryQueryLimit,
-        ] as [String: Any]
         return pretty(root) ?? "{}"
     }
 
@@ -99,42 +78,10 @@ enum AIAdvancedConfigJSON {
                     .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
                 patch.mcpServersJSON = serialized
                 patch.touchedAIKeys = true
-            case "proactive":
-                // Historical key; accepted so old pastes do not fail, but ignored.
+            case "proactive", "memory":
+                // Remote memory has its own settings section; accepted so old
+                // pastes do not fail, but ignored here.
                 continue
-            case "memory":
-                guard let memory = value as? [String: Any] else {
-                    return (nil, "memory: " + L10n.tr("settings.ai.json.bad_object"))
-                }
-                for (memoryKey, memoryValue) in memory {
-                    switch memoryKey {
-                    case "enabled":
-                        guard let flag = memoryValue as? Bool else {
-                            return (nil, "memory.enabled: " + L10n.tr("settings.ai.json.bad_bool"))
-                        }
-                        patch.memoryEnabled = flag
-                        patch.touchedMemoryKeys = true
-                    case "endpoint", "authMode", "secret", "scope":
-                        guard let text = memoryValue as? String else {
-                            return (nil, "memory.\(memoryKey): " + L10n.tr("settings.ai.json.bad_string"))
-                        }
-                        switch memoryKey {
-                        case "endpoint": patch.memoryEndpoint = text
-                        case "authMode": patch.memoryAuthMode = text
-                        case "secret": patch.memorySecret = text
-                        default: patch.memoryScope = text
-                        }
-                        patch.touchedMemoryKeys = true
-                    case "queryLimit":
-                        guard let number = memoryValue as? Int else {
-                            return (nil, "memory.queryLimit: " + L10n.tr("settings.ai.json.bad_int"))
-                        }
-                        patch.memoryQueryLimit = number
-                        patch.touchedMemoryKeys = true
-                    default:
-                        continue
-                    }
-                }
             default:
                 continue
             }
