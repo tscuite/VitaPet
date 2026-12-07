@@ -45,6 +45,10 @@ public struct PetProfileItem: Identifiable, Sendable {
     public var customLanguage: [String: [String]]?
     public var soundEnabled: Bool?
     public var soundVolume: Float?
+    public var keyboardLayout: String?
+    public var keyboardFacing: String?
+    public var headset: Bool?
+    public var collar: String?
 
     public init(
         id: UUID,
@@ -57,7 +61,11 @@ public struct PetProfileItem: Identifiable, Sendable {
         hobbies: String,
         customLanguage: [String: [String]]? = nil,
         soundEnabled: Bool? = nil,
-        soundVolume: Float? = nil
+        soundVolume: Float? = nil,
+        keyboardLayout: String? = nil,
+        keyboardFacing: String? = nil,
+        headset: Bool? = nil,
+        collar: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -70,7 +78,28 @@ public struct PetProfileItem: Identifiable, Sendable {
         self.customLanguage = customLanguage
         self.soundEnabled = soundEnabled
         self.soundVolume = soundVolume
+        self.keyboardLayout = keyboardLayout
+        self.keyboardFacing = keyboardFacing
+        self.headset = headset
+        self.collar = collar
     }
+}
+
+/// The appearance picker lists every pack; the six keyboard-cat coats are packs of their own.
+enum PetAppearanceChoice: Hashable {
+    case pack(String)
+
+    var packID: String { id }
+
+    private var id: String {
+        switch self {
+        case .pack(let id): return id
+        }
+    }
+
+    init(packID: String, skin: String?) { self = .pack(packID) }
+
+    var label: String { id }
 }
 
 public enum CapabilityItemStatus: Sendable {
@@ -220,8 +249,12 @@ public struct SettingsView: View {
     @State private var petProfiles: [PetProfileItem]
     @State private var editingPetID: UUID?
     @State private var editName: String = ""
-    @State private var editSpritePack: String = "default"
+    @State private var editAppearance: PetAppearanceChoice = .pack("default")
     @State private var editSize: Double = 96
+    @State private var editKeyboardLayout: String = "full"
+    @State private var editKeyboardFacing: String = "cat"
+    @State private var editHeadset: Bool = false
+    @State private var editCollar: String = "none"
     @State private var editGender: String = "neutral"
     @State private var editAge: String = ""
     @State private var editPersonality: String = ""
@@ -318,6 +351,7 @@ public struct SettingsView: View {
     private let onUpdatePet: @MainActor (UUID, String, String, Double, String, String, String, String) -> Void
     private let onUpdatePetSound: @MainActor (UUID, Bool?, Float?) -> Void
     private let onUpdatePetLanguage: @MainActor (UUID, [String: [String]]?) -> String?
+    private let onUpdatePetDesk: @MainActor (UUID, String, Bool, Bool, String) -> Void
     private let onRemovePet: @MainActor (UUID) -> Void
     private let onAddPet: @MainActor () -> Void
     private let canAddMorePets: Bool
@@ -374,6 +408,7 @@ public struct SettingsView: View {
         onUpdatePet: @escaping @MainActor (UUID, String, String, Double, String, String, String, String) -> Void = { _, _, _, _, _, _, _, _ in },
         onUpdatePetSound: @escaping @MainActor (UUID, Bool?, Float?) -> Void = { _, _, _ in },
         onUpdatePetLanguage: @escaping @MainActor (UUID, [String: [String]]?) -> String? = { _, _ in nil },
+        onUpdatePetDesk: @escaping @MainActor (UUID, String, Bool, Bool, String) -> Void = { _, _, _, _, _ in },
         onRemovePet: @escaping @MainActor (UUID) -> Void = { _ in },
         onAddPet: @escaping @MainActor () -> Void = {},
         canAddMorePets: Bool = true,
@@ -476,6 +511,7 @@ public struct SettingsView: View {
         self.onUpdatePet = onUpdatePet
         self.onUpdatePetSound = onUpdatePetSound
         self.onUpdatePetLanguage = onUpdatePetLanguage
+        self.onUpdatePetDesk = onUpdatePetDesk
         self.onRemovePet = onRemovePet
         self.onAddPet = onAddPet
         self.canAddMorePets = canAddMorePets
@@ -554,10 +590,45 @@ public struct SettingsView: View {
                                 }
 
                                 formRow(L10n.settingsPetManagementAppearance) {
-                                    Picker("", selection: $editSpritePack) {
+                                    Picker("", selection: $editAppearance) {
                                         ForEach(spritePackItems) { item in
-                                            Text(item.name).tag(item.id)
+                                            Text(item.name).tag(PetAppearanceChoice.pack(item.id))
                                         }
+                                    }
+                                    .labelsHidden()
+                                }
+
+                                formRow(L10n.settingsPetKeyboardLayout) {
+                                    Picker("", selection: $editKeyboardLayout) {
+                                        Text(L10n.settingsPetKeyboardLayoutCompact).tag("compact")
+                                        Text(L10n.settingsPetKeyboardLayoutFull).tag("full")
+                                    }
+                                    .labelsHidden()
+                                }
+
+                                formRow(L10n.settingsPetKeyboardFacing) {
+                                    Picker("", selection: $editKeyboardFacing) {
+                                        Text(L10n.settingsPetKeyboardFacingCat).tag("cat")
+                                        Text(L10n.settingsPetKeyboardFacingViewer).tag("viewer")
+                                    }
+                                    .labelsHidden()
+                                }
+
+                                formRow(L10n.settingsPetHeadset) {
+                                    Picker("", selection: $editHeadset) {
+                                        Text(L10n.settingsPetHeadsetOff).tag(false)
+                                        Text(L10n.settingsPetHeadsetOn).tag(true)
+                                    }
+                                    .labelsHidden()
+                                }
+
+                                formRow(L10n.settingsPetCollar) {
+                                    Picker("", selection: $editCollar) {
+                                        Text(L10n.settingsPetCollarNone).tag("none")
+                                        Text(L10n.settingsPetCollarRed).tag("red")
+                                        Text(L10n.settingsPetCollarBlue).tag("blue")
+                                        Text(L10n.settingsPetCollarPink).tag("pink")
+                                        Text(L10n.settingsPetCollarGreen).tag("green")
                                     }
                                     .labelsHidden()
                                 }
@@ -600,7 +671,7 @@ public struct SettingsView: View {
 
                             // ── 气泡文字（可折叠） ──
                             collapsibleSection("气泡文字", icon: "text.bubble", isExpanded: $editLanguageExpanded) {
-                                if let packDirectory = spritePackDirectory(for: editSpritePack) {
+                                if let packDirectory = spritePackDirectory(for: editAppearance.packID) {
                                     LanguagePackEditor(
                                         directory: packDirectory,
                                         pet: editingPetLanguageTarget(for: pet),
@@ -689,12 +760,19 @@ public struct SettingsView: View {
                                     onUpdatePet(
                                         pet.id,
                                         normalizedName,
-                                        editSpritePack,
+                                        editAppearance.packID,
                                         editSize,
                                         editGender,
                                         editAge,
                                         editPersonality,
                                         editHobbies
+                                    )
+                                    onUpdatePetDesk(
+                                        pet.id,
+                                        editKeyboardLayout,
+                                        editKeyboardFacing == "cat",
+                                        editHeadset,
+                                        editCollar
                                     )
                                     refreshPetProfiles()
                                     editingPetID = nil
@@ -724,7 +802,7 @@ public struct SettingsView: View {
                                     Text(pet.name)
                                         .font(.headline)
                                         .foregroundStyle(.primary)
-                                    Text("\(spritePackName(for: pet.spritePack)) · \(Int(pet.size))pt")
+                                    Text("\(appearanceName(for: pet)) · \(Int(pet.size))pt")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -911,7 +989,6 @@ public struct SettingsView: View {
                 }
             }
 
-            // ─── 环境感知 ───
             if searchResults.visibleSections.contains(.desktopAwareness) {
                 let visibleDesktopRuleIndices = searchResults.desktopRuleIndices
 
@@ -1648,7 +1725,7 @@ public struct SettingsView: View {
                 [
                     pet.name,
                     pet.spritePack,
-                    spritePackName(for: pet.spritePack),
+                    appearanceName(for: pet),
                     pet.gender,
                     pet.age,
                     pet.personality,
@@ -2171,6 +2248,10 @@ public struct SettingsView: View {
         spritePackItems.first(where: { $0.id == id })?.name ?? id
     }
 
+    private func appearanceName(for pet: PetProfileItem) -> String {
+        spritePackName(for: pet.spritePack)
+    }
+
     private func spritePackDirectory(for id: String) -> URL? {
         spritePackItems.first(where: { $0.id == id })?.directory
     }
@@ -2179,7 +2260,7 @@ public struct SettingsView: View {
         PetProfileItem(
             id: pet.id,
             name: normalizedPetName(editName, fallback: pet.name),
-            spritePack: editSpritePack,
+            spritePack: editAppearance.packID,
             size: editSize,
             gender: editGender,
             age: editAge,
@@ -2187,15 +2268,23 @@ public struct SettingsView: View {
             hobbies: editHobbies,
             customLanguage: pet.customLanguage,
             soundEnabled: pet.soundEnabled,
-            soundVolume: pet.soundVolume
+            soundVolume: pet.soundVolume,
+            keyboardLayout: pet.keyboardLayout,
+            keyboardFacing: pet.keyboardFacing,
+            headset: pet.headset,
+            collar: pet.collar
         )
     }
 
     private func startEditing(_ pet: PetProfileItem) {
         pendingPetSoundSaveTask?.cancel()
         editName = pet.name
-        editSpritePack = pet.spritePack
+        editAppearance = PetAppearanceChoice(packID: pet.spritePack, skin: nil)
         editSize = pet.size
+        editKeyboardLayout = pet.keyboardLayout ?? (pet.spritePack == "KimiCat" ? "compact" : "full")
+        editKeyboardFacing = pet.keyboardFacing ?? "cat"
+        editHeadset = pet.headset ?? (pet.spritePack == "KimiCat")
+        editCollar = pet.collar ?? "none"
         editGender = pet.gender
         editAge = pet.age
         editPersonality = pet.personality

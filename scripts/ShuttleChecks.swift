@@ -2,7 +2,11 @@ import Foundation
 import Darwin
 #if SHUTTLE_MENU_CHECKS
 import AppKit
+import ApplicationServices
+import Carbon
 import ChatUI
+import CoreGraphics
+import LocalAuthentication
 import Localization
 #endif
 
@@ -126,11 +130,129 @@ struct ShuttleChecks {
         print("Shuttle parser/process checks passed (including spaces, bounds, failure and timeout)")
 
         #if SHUTTLE_MENU_CHECKS
+        checkNativeLockHandoff()
         try checkMenus(url: url, directory: directory)
         #endif
     }
 
     #if SHUTTLE_MENU_CHECKS
+    @MainActor private static func checkNativeLockHandoff() {
+        let systemModifiers: CGEventFlags = [.maskControl, .maskCommand]
+        for (type, key, flags, expected): (CGEventType, Int, CGEventFlags, Bool) in [
+            (.keyDown, kVK_ANSI_Q, systemModifiers, true),
+            (.keyUp, kVK_ANSI_Q, systemModifiers, true),
+            (.keyDown, kVK_ANSI_Q, [.maskCommand], false),
+            (.keyDown, kVK_ANSI_Q, systemModifiers.union(.maskAlternate), false),
+            (.keyDown, kVK_Escape, systemModifiers, false),
+            (.leftMouseDown, kVK_ANSI_Q, systemModifiers, false)
+        ] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: type != .keyUp)!
+            event.type = type
+            event.flags = flags
+            precondition(InputLockController.isSystemLockShortcut(event) == expected)
+        }
+        precondition(!InputLockController.systemReportsLocked(nil))
+        precondition(!InputLockController.systemReportsLocked([:]))
+        precondition(!InputLockController.systemReportsLocked(["CGSSessionScreenIsLocked": false]))
+        precondition(InputLockController.systemReportsLocked(["CGSSessionScreenIsLocked": true]))
+        let space = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Space), keyDown: true)!
+        let handoff = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_Q), keyDown: true)!
+        handoff.flags = systemModifiers
+        precondition(InputLockController.inputAction(for: space) == .swallow)
+        precondition(InputLockController.inputAction(for: handoff) == .passThrough)
+        for (type, expected): (CGEventType, InputLockController.InputAction) in [
+            (.mouseMoved, .passThrough),
+            (.leftMouseDown, .checkPetClick),
+            (.leftMouseUp, .swallow),
+            (.leftMouseDragged, .swallow),
+            (.rightMouseDown, .swallow)
+        ] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)!
+            precondition(InputLockController.inputAction(for: event) == expected)
+        }
+
+        let reason = InputLockController.unlockReason(petName: "小白")
+        precondition(reason.contains("小白"), "The prompt must name the pet that was clicked")
+        precondition(!reason.localizedCaseInsensitiveContains("VitaPet"))
+        // Password entry needs both clicks and keys, so the whole prompt session must be usable.
+        precondition(!InputLockController.passesToAuthentication(space, agentActive: false),
+                     "An inactive or unverified prompt must not release input")
+        precondition(InputLockController.passesToAuthentication(space, agentActive: true))
+        let shiftedSpace = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Space), keyDown: true)!
+        shiftedSpace.flags = [.maskShift, .maskAlternate]
+        precondition(InputLockController.passesToAuthentication(shiftedSpace, agentActive: true))
+        precondition(!InputLockController.passesToAuthentication(handoff, agentActive: true),
+                     "The system handoff keeps its own exact route")
+        precondition(InputLockController.inputAction(for: handoff) == .passThrough)
+        for type: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                                  .rightMouseDown, .otherMouseDragged] {
+            let mouse = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero,
+                                mouseButton: .left)!
+            precondition(InputLockController.passesToAuthentication(mouse, agentActive: true),
+                         "The prompt must receive \(type) while active")
+            precondition(!InputLockController.passesToAuthentication(mouse, agentActive: false))
+        }
+
+        let activityLimit = InputLockController.activityLimit
+        precondition(activityLimit == .seconds(6 * 60 * 60))
+        let startedAt = ContinuousClock.now
+        let afterLimit = startedAt + activityLimit + .seconds(1)
+        precondition(InputLockController.activityLease(
+            remaining: afterLimit.duration(to: startedAt + activityLimit), sinceLastRefresh: nil
+        ) == nil, "Stop renewing the power assertion after its limit")
+        precondition(InputLockController.activityLease(remaining: activityLimit, sinceLastRefresh: nil) == 60)
+        precondition(InputLockController.activityLease(remaining: .seconds(1200), sinceLastRefresh: .seconds(29)) == nil)
+        precondition(InputLockController.activityLease(remaining: .seconds(1200), sinceLastRefresh: .seconds(30)) == 60)
+        precondition(InputLockController.activityLease(remaining: .milliseconds(4500), sinceLastRefresh: .seconds(30)) == 4)
+        precondition(InputLockController.activityLease(remaining: .milliseconds(900), sinceLastRefresh: .seconds(30)) == nil)
+        print("Native pet-named prompt, pass-through, lock handoff and bounded activity lease checks passed")
+    }
+
+    @MainActor private static func checkPetWindowTarget() {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let screens = NSScreen.screens
+        let display = CGMainDisplayID()
+        guard !InputLockController.systemReportsLocked(session), CGDisplayIsActive(display) != 0,
+              CGDisplayIsAsleep(display) == 0, let visibleFrame = screens.last?.visibleFrame else {
+            print("Skipped pet window hit test: unlock the console and wake the display to run it")
+            return
+        }
+        let rect = CGRect(x: visibleFrame.midX, y: visibleFrame.midY, width: 24, height: 24)
+        let pet = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        pet.level = .statusBar
+        pet.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        pet.setFrame(rect, display: false)
+        pet.orderFrontRegardless()
+        defer { pet.orderOut(nil) }
+        let lock = InputLockController(petNameForWindow: { $0 == pet.windowNumber ? "Mikan" : nil })
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        let quartzPoint = CGPoint(x: point.x, y: screens[0].frame.maxY - point.y)
+        let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: quartzPoint, mouseButton: .left)!
+        waitFor { lock.petName(at: click.unflippedLocation) == "Mikan" }
+        precondition(lock.petName(at: CGPoint(x: rect.maxX + 10, y: point.y)) == nil)
+
+        let otherWindow = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        otherWindow.level = .popUpMenu
+        otherWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        otherWindow.setFrame(rect, display: false)
+        otherWindow.orderFrontRegardless()
+        defer { otherWindow.orderOut(nil) }
+        waitFor { lock.petName(at: click.unflippedLocation) == nil }
+
+        let shield = InputLockController.makeShield(frame: rect)
+        precondition(!shield.isOpaque && shield.backgroundColor?.alphaComponent == 0 && !shield.canBecomeKey)
+        shield.orderFrontRegardless()
+        defer { shield.orderOut(nil) }
+        waitFor { InputLockController.frontWindow(at: point, ignoring: []) == shield.windowNumber }
+        precondition(InputLockController.frontWindow(at: point, ignoring: [shield]) == otherWindow.windowNumber,
+                     "A clear shield must receive pointer movement without authenticating through unrelated windows")
+        otherWindow.orderOut(nil)
+        waitFor { InputLockController.frontWindow(at: point, ignoring: [shield]) == pet.windowNumber }
+        shield.orderOut(nil)
+        waitFor { lock.petName(at: point) == "Mikan" }
+        print("No cover; pet hit testing skips only clear shields (no input posted)")
+    }
+
     @MainActor private static func waitFor(_ predicate: () -> Bool) {
         let deadline = Date().addingTimeInterval(8)
         while !predicate() {
@@ -150,6 +272,7 @@ struct ShuttleChecks {
     @MainActor private static func checkMenus(url: URL, directory: URL) throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        checkPetWindowTarget()
         L10n.locale = "zh-Hans"
         try FileManager.default.removeItem(at: directory.appendingPathComponent("actions"))
         let state = MenuFixtureState()
@@ -169,13 +292,21 @@ struct ShuttleChecks {
         state.pets = [firstPet]
         var addCalls = 0
         var removedPets: [UUID] = []
+        var hiddenPets: Set<UUID> = []
         var pomodoroStarts = 0
         var startedGames: [String] = []
+        var inputAwareness = true
+        var inputAwarenessChanges: [Bool] = []
         let status = StatusBarController(
             chatController: ChatWindowController(), isPetVisible: { petVisible }, togglePetVisibility: { petVisible.toggle() },
-            currentPetSize: { petSize }, currentMoodLevel: { .normal }, resizePets: { petSize = $0 },
+            petNameForWindow: { _ in nil }, currentPetSize: { petSize }, currentMoodLevel: { .normal }, resizePets: { petSize = $0 },
             canAddPet: { state.canAddPet }, addPet: { addCalls += 1 }, removePet: { removedPets.append($0) }, listPets: { state.pets },
-            startPomodoro: { pomodoroStarts += 1 }, shuttleMenuController: controller
+            isPetVisibleForPet: { !hiddenPets.contains($0) },
+            setPetVisible: { id, visible in if visible { hiddenPets.remove(id) } else { hiddenPets.insert(id) } },
+            startPomodoro: { pomodoroStarts += 1 },
+            inputAwarenessEnabled: { inputAwareness },
+            setInputAwarenessEnabled: { inputAwareness = $0; inputAwarenessChanges.append($0) },
+            shuttleMenuController: controller
         )
         status.availableMiniGames = { ["Fixture game"] }
         status.onStartGame = { startedGames.append($0) }
@@ -192,14 +323,41 @@ struct ShuttleChecks {
         status.menuNeedsUpdate(root)
         let rootTitles = root.items.filter { !$0.isSeparatorItem }.map(\.title)
         precondition(rootTitles == [
-            L10n.tr("home.title"), L10n.menuChat, L10n.menuShowPet,
-            L10n.menuPlugins, L10n.menuPomodoro, L10n.menuMiniGames, L10n.settingsPetManagement,
-            L10n.menuActivityLog, L10n.menuStatistics, L10n.menuSettings, L10n.menuQuit
-        ], "Keep common actions direct and secondary controls grouped")
-        precondition(root.items.enumerated().filter { $0.element.isSeparatorItem }.map(\.offset) == [3, 7, 9, 13])
+            L10n.menuChat, L10n.menuPomodoro, L10n.menuMiniGames, L10n.menuPlugins,
+            L10n.tr("home.title"), L10n.settingsPetManagement, L10n.menuShowPet,
+            L10n.tr("menu.screen_lock"), L10n.menuActivityLog, L10n.menuStatistics,
+            L10n.tr("menu.input_awareness"), L10n.tr("menu.launch_at_login"), L10n.menuSettings, L10n.menuQuit
+        ], "Keep pet entries together, Lock Input above Activity Log and Settings below Open at Login")
+        precondition(root.items.enumerated().filter { $0.element.isSeparatorItem }.map(\.offset) == [1, 5, 9, 16])
+        let visibilityMenu = root.items.first { $0.title == L10n.menuShowPet }!.submenu!
+        precondition(visibilityMenu.items[0].title == L10n.menuShowAllPets, "Show/hide is a submenu: all pets first")
+        precondition(visibilityMenu.items[2].title == firstPet.name && visibilityMenu.items[2].state == .on,
+                     "Each pet keeps its own show/hide row")
+        let petRow = visibilityMenu.items[2]
+        NSApp.sendAction(petRow.action!, to: petRow.target, from: petRow)
+        precondition(hiddenPets == [firstPet.id] && petRow.state == .off)
+        root.update()
+        let inputItem = root.items.first(where: { $0.title == L10n.tr("menu.input_awareness") })!
+        let enabledMark: NSControl.StateValue = CGPreflightListenEventAccess() ? .on : .mixed
+        precondition(inputItem.isEnabled && inputItem.state == enabledMark && inputAwarenessChanges.isEmpty,
+                     "Loading a saved input-awareness switch must not call the opt-in action")
+        _ = NSApp.sendAction(inputItem.action!, to: inputItem.target, from: inputItem)
+        root.update()
+        precondition(!inputAwareness && inputItem.state == .off, "Clicking must turn both companions off")
+        _ = NSApp.sendAction(inputItem.action!, to: inputItem.target, from: inputItem)
+        root.update()
+        precondition(inputAwareness && inputItem.state == enabledMark && inputAwarenessChanges == [false, true],
+                     "Only an explicit enable invokes the opt-in path")
+        let loginItem = root.items.first(where: { $0.title == L10n.tr("menu.launch_at_login") })!
+        precondition(!loginItem.isEnabled && loginItem.state == .off, "Open at Login requires an app bundle")
         let plugins = root.items.first(where: { $0.title == L10n.menuPlugins })!.submenu!
         precondition(plugins.items.map(\.title) == [L10n.tr("usage.menu.title"), "Shuttle"])
-        precondition(plugins.items.last === controller.menuItem)
+        precondition(plugins.items[1] === controller.menuItem)
+        let lockItem = root.items.first { $0.title == L10n.tr("menu.screen_lock") }!
+        precondition(lockItem.submenu == nil && lockItem.action == NSSelectorFromString("lockInput") && lockItem.target === status,
+                     "The root lock item must directly launch the keyboard and mouse guard")
+        precondition(!status.validateMenuItem(lockItem),
+                     "Without a visible pet the lock item stays disabled: that pet is the only way out")
         let configurationItem = menu.items.first(where: { $0.title == L10n.tr("shuttle.edit_config") })!
         let beforeEdit = try Data(contentsOf: url)
         menu.performActionForItem(at: menu.items.firstIndex(where: { $0 === configurationItem })!)
@@ -211,11 +369,15 @@ struct ShuttleChecks {
         precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("actions").path),
                      "Opening the configuration must not execute a command")
         precondition(!root.items.contains(where: { $0 === controller.menuItem || $0.title == L10n.tr("usage.menu.title") }))
-        precondition(root.items.first?.keyEquivalent == "1")
+        precondition(root.items.first(where: { $0.title == L10n.tr("home.title") })?.keyEquivalent == "")
+        precondition(lockItem.keyEquivalent == "1" && lockItem.keyEquivalentModifierMask == .command,
+                     "Move ⌘1 from Pet Home to Lock Keyboard and Mouse without invoking it")
         precondition(root.items.first(where: { $0.title == L10n.menuSettings })?.keyEquivalent == ",")
         precondition(root.items.last?.keyEquivalent == "q")
-        root.performActionForItem(at: 2)
-        precondition(petVisible && root.items[2].title == L10n.menuHidePet)
+        visibilityMenu.performActionForItem(at: 0)
+        precondition(petVisible && visibilityMenu.items[0].title == L10n.menuHideAllPets)
+        precondition(status.validateMenuItem(lockItem),
+                     "A missing grant must stay clickable so the item can open its settings pane")
 
         let usageMenu = plugins.items.first!.submenu!
         usageMenu.performActionForItem(at: 0)
@@ -239,6 +401,9 @@ struct ShuttleChecks {
         state.canAddPet = true
         state.pets.append(secondPet)
         status.menuNeedsUpdate(petMenu)
+        status.menuNeedsUpdate(root)
+        precondition(visibilityMenu.items.filter { $0.representedObject is UUID }.map(\.title) == [firstPet.name, secondPet.name],
+                     "Visibility rows follow the pet list")
         precondition(addItem.isEnabled && removeItem.isEnabled)
         precondition(removeItem.submenu?.items.map(\.title) == [firstPet.name, secondPet.name])
         petMenu.performActionForItem(at: 0)

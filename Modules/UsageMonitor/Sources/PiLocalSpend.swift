@@ -41,6 +41,27 @@ public struct UsageLocalSpend: Codable, Equatable, Sendable {
     }
 }
 
+public struct UsageCalendarSpend: Codable, Equatable, Sendable {
+    public let dayStart: Date
+    public let monthStart: Date
+    public var today: UsageLocalSpend.Amount
+    public var monthToDate: UsageLocalSpend.Amount
+    public var incomplete = false
+
+    public init(now: Date, calendar: Calendar = .current, today: UsageLocalSpend.Amount = .init(),
+                monthToDate: UsageLocalSpend.Amount = .init()) {
+        dayStart = calendar.startOfDay(for: now)
+        monthStart = calendar.dateInterval(of: .month, for: now)?.start ?? dayStart
+        self.today = today; self.monthToDate = monthToDate
+    }
+
+    mutating func addRecordedCost(_ cost: Decimal?, at date: Date) {
+        guard date >= monthStart else { return }
+        monthToDate.add(cost, source: .recorded)
+        if date >= dayStart { today.add(cost, source: .recorded) }
+    }
+}
+
 /// Pi usage accounting informed by CC Switch 5ae6ad3 (MIT); see THIRD_PARTY_NOTICES.md.
 /// Only billing metadata survives parsing. No transcript, credential or aggregate is written to disk.
 actor PiLocalSpend {
@@ -49,10 +70,13 @@ actor PiLocalSpend {
     static let maxLineBytes = 1024 * 1024
     static let maxRecords = 50_000
     private var root: URL?
+    private var cachedMonthStart: Date?
     private var cache: [URL: Cached] = [:]
     private struct Record {
         let id: String
         let date: Date
+        let family: UsageProviderID?
+        let service: UsageProviderID?
         let provider: String
         let model: String
         let requestedModel: String
@@ -61,22 +85,34 @@ actor PiLocalSpend {
     }
     private struct Cached {
         let signature: String
-        let records: [Record]
+        var records: [Record]
         let incomplete: Bool
         var reusable = false
     }
 
-    func fetch(home: URL, env: [String: String], now: Date = Date(), calendar: Calendar = .current,
-               byteBudget: Int = maxFileBytes) throws -> UsageFetchResult {
+    func fetch(home: URL = FileManager.default.homeDirectoryForCurrentUser, env: [String: String] = ProcessInfo.processInfo.environment,
+               now: Date = Date(), calendar: Calendar = .current, byteBudget: Int = maxFileBytes,
+               includeDeepSeek: Bool = true) throws -> UsageFetchResult {
         try Task.checkCancellation()
         let agent = try UsagePiCredentials.directory(home: home, env: env)
         let directory = try sessionDirectory(agent: agent, home: home, env: env).resolvingSymlinksInPath().standardizedFileURL
-        if root != directory { cache.removeAll(); root = directory }
+        let current = UsageCalendarSpend(now: now, calendar: calendar)
+        let monthStart = current.monthStart
+        var calendarSpend = Dictionary(uniqueKeysWithValues: UsageProviderID.allCases.map { ($0, current) })
+        // Older calendar records aren't cached. Rewind requires a rescan; advancing frees their slots.
+        if root != directory || cachedMonthStart.map({ monthStart < $0 }) == true {
+            cache.removeAll(); root = directory
+        } else if cachedMonthStart != monthStart {
+            for file in cache.keys {
+                cache[file]?.records.removeAll { $0.family != .deepseek && $0.date < monthStart }
+            }
+        }
+        cachedMonthStart = monthStart
         var info = stat()
         if lstat(directory.path, &info) != 0 {
             guard errno == ENOENT else { throw UsageFailure.localUsageUnavailable }
             cache.removeAll()
-            return result(UsageLocalSpend(), directory: directory, now: now)
+            return result(UsageLocalSpend(), calendarSpend: calendarSpend, directory: directory, now: now)
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else { throw UsageFailure.localUsageUnavailable }
         var incomplete = false
@@ -118,16 +154,16 @@ actor PiLocalSpend {
             guard file.info.st_size <= remaining else { incomplete = true; continue }
             remaining -= Int(file.info.st_size)
             // ponytail: rescan changed files, at most 64 MiB/pass; add append cursors if large active logs dominate.
-            let scanned = try Self.scan(file.url, metadata: file.info, recordLimit: Self.maxRecords - cachedRecords)
+            let scanned = try Self.scan(file.url, metadata: file.info, recordLimit: Self.maxRecords - cachedRecords,
+                                        monthStart: monthStart)
             cache[file.url] = scanned
             cachedRecords += scanned.records.count
         }
-        let prices: [String: [String: Any]]
-        do { prices = try Self.prices(agent: agent) }
-        catch { prices = [:] } // Missing/invalid prices are accounted for as unpriced records, not a broken log scan.
+        // Only DeepSeek estimates missing prices from config; calendar rows use reported costs.
+        let prices = includeDeepSeek ? ((try? Self.prices(agent: agent)) ?? [:]) : [:]
         var summary = UsageLocalSpend(incomplete: incomplete || cache.values.contains(where: \.incomplete),
             scannedFiles: cache.values.filter { !$0.incomplete }.count, discoveredFiles: discoveredFiles)
-        let today = calendar.startOfDay(for: now)
+        let today = current.dayStart
         let sevenDaysAgo = now.addingTimeInterval(-7 * 86_400)
         let thirtyDaysAgo = now.addingTimeInterval(-30 * 86_400)
         var seen = Set<String>()
@@ -135,6 +171,10 @@ actor PiLocalSpend {
             for record in cache[file.url]?.records ?? [] {
                 try Task.checkCancellation()
                 guard record.date <= now, seen.insert(record.id).inserted else { continue }
+                if let family = record.family { calendarSpend[family]?.addRecordedCost(record.reported, at: record.date) }
+                // Service cards can overlap model-family cards (e.g. Claude through Copilot).
+                if let service = record.service { calendarSpend[service]?.addRecordedCost(record.reported, at: record.date) }
+                guard includeDeepSeek, record.family == .deepseek else { continue }
                 var cost = record.reported
                 var source = UsageLocalSpend.PriceSource.recorded
                 if cost == nil {
@@ -160,14 +200,22 @@ actor PiLocalSpend {
             if summary.last7Days.records == 0 { summary.last7Days.usd = 0 }
             if summary.last30Days.records == 0 { summary.last30Days.usd = 0 }
         }
+        for provider in UsageProviderID.allCases {
+            calendarSpend[provider]?.incomplete = summary.incomplete
+            if !summary.incomplete, let spend = calendarSpend[provider], spend.monthToDate.recorded > 0, spend.today.records == 0 {
+                calendarSpend[provider]?.today.usd = 0
+            }
+        }
         try Task.checkCancellation()
-        return result(summary, directory: directory, now: now)
+        return result(summary, calendarSpend: calendarSpend, directory: directory, now: now)
     }
 
-    private func result(_ summary: UsageLocalSpend, directory: URL, now: Date) -> UsageFetchResult {
+    private func result(_ summary: UsageLocalSpend, calendarSpend: [UsageProviderID: UsageCalendarSpend],
+                        directory: URL, now: Date) -> UsageFetchResult {
         let identity = SHA256.hash(data: Data(directory.path.utf8)).map { String(format: "%02x", $0) }.joined()
         return UsageFetchResult(credentialID: "local-pi-" + identity,
-            result: .success(UsageReading(provider: .deepseek, status: .ready, updatedAt: now, localSpend: summary)))
+            result: .success(UsageReading(provider: .deepseek, status: .ready, updatedAt: now, localSpend: summary)),
+            calendarSpend: calendarSpend)
     }
 
     private func sessionDirectory(agent: URL, home: URL, env: [String: String]) throws -> URL {
@@ -192,7 +240,7 @@ actor PiLocalSpend {
         "\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
     }
 
-    private static func scan(_ url: URL, metadata: stat, recordLimit: Int) throws -> Cached {
+    private static func scan(_ url: URL, metadata: stat, recordLimit: Int, monthStart: Date) throws -> Cached {
         let signature = signature(metadata)
         var records: [Record] = [], incomplete = false, headerSeen = false, hitRecordLimit = false
         let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
@@ -210,30 +258,39 @@ actor PiLocalSpend {
                     guard entry["type"] as? String == "session", entry["id"] is String else { throw UsageFailure.invalidResponse }
                     headerSeen = true; return
                 }
-                if let record = try record(entry) { records.append(record) }
+                if let record = try record(entry, monthStart: monthStart) { records.append(record) }
             } catch { incomplete = true }
         }
+        let lineFeed = Data([10])
         var buffer = Data(), dropping = false
         var remaining = Int(metadata.st_size)
         do {
             while remaining > 0 {
                 try Task.checkCancellation()
                 guard records.count < recordLimit else { incomplete = true; hitRecordLimit = true; break }
-                let chunk = try handle.read(upToCount: min(64 * 1024, remaining)) ?? Data()
-                guard !chunk.isEmpty else { incomplete = true; break }
-                remaining -= chunk.count
-                var start = chunk.startIndex
-                while let newline = chunk[start...].firstIndex(of: 10) {
-                    if !dropping, buffer.count + newline - start <= maxLineBytes {
-                        buffer.append(contentsOf: chunk[start..<newline])
-                        if records.count < recordLimit { consume(buffer) } else { incomplete = true; hitRecordLimit = true }
-                    } else { incomplete = true }
-                    buffer.removeAll(keepingCapacity: true); dropping = false
-                    start = chunk.index(after: newline)
+                // Drain Foundation's read/JSON temporaries per chunk, not at the end of the scan task.
+                let advanced = try autoreleasepool { () -> Bool in
+                    let chunk = try handle.read(upToCount: min(64 * 1024, remaining)) ?? Data()
+                    guard !chunk.isEmpty else { return false }
+                    remaining -= chunk.count
+                    var start = chunk.startIndex
+                    while let newline = chunk.range(of: lineFeed, in: start..<chunk.endIndex)?.lowerBound {
+                        if !dropping, buffer.count + newline - start <= maxLineBytes {
+                            if records.count < recordLimit {
+                                let segment = chunk[start..<newline]
+                                if buffer.isEmpty { consume(segment) }
+                                else { buffer.append(contentsOf: segment); consume(buffer) }
+                            } else { incomplete = true; hitRecordLimit = true }
+                        } else { incomplete = true }
+                        buffer.removeAll(keepingCapacity: true); dropping = false
+                        start = newline + 1
+                    }
+                    if !dropping, buffer.count + chunk.endIndex - start <= maxLineBytes {
+                        buffer.append(contentsOf: chunk[start...])
+                    } else { dropping = true; buffer.removeAll(keepingCapacity: true); incomplete = true }
+                    return true
                 }
-                if !dropping, buffer.count + chunk.endIndex - start <= maxLineBytes {
-                    buffer.append(contentsOf: chunk[start...])
-                } else { dropping = true; buffer.removeAll(keepingCapacity: true); incomplete = true }
+                guard advanced else { incomplete = true; break }
             }
         } catch is CancellationError { throw CancellationError() }
         catch { incomplete = true }
@@ -246,7 +303,7 @@ actor PiLocalSpend {
         return Cached(signature: signature, records: records, incomplete: incomplete, reusable: remaining == 0 && !hitRecordLimit)
     }
 
-    private static func record(_ entry: [String: Any]) throws -> Record? {
+    private static func record(_ entry: [String: Any], monthStart: Date) throws -> Record? {
         let kind = entry["type"] as? String
         let message: [String: Any]
         if kind == "message" {
@@ -262,10 +319,25 @@ actor PiLocalSpend {
         }
         guard let model = label(message["responseModel"]) ?? label(message["model"]) else { return nil }
         let name = DeepSeekReferencePricing.family(model)
-        guard name == "deepseek" || name.hasPrefix("deepseek-") || name.hasPrefix("deepseek_") else { return nil }
-        guard let id = label(entry["id"]), let date = date(entry["timestamp"]) ?? date(message["timestamp"]) else {
-            throw UsageFailure.invalidResponse
+        let family: UsageProviderID? = if name == "deepseek" || name.hasPrefix("deepseek-") || name.hasPrefix("deepseek_") {
+            .deepseek
+        } else if name.contains("gpt") {
+            .codex
+        } else if name.contains("glm") {
+            .glm
+        } else if name == "claude" || name.hasPrefix("claude-") || name.hasPrefix("anthropic.claude-") || name.contains(".anthropic.claude-") {
+            .claude
+        } else { nil }
+        let provider = label(message["provider"]) ?? ""
+        let service: UsageProviderID? = switch provider.lowercased() {
+        case "github-copilot": .copilot
+        case "ollama", "ollama-cloud": .ollama
+        default: nil
         }
+        guard family != nil || service != nil else { return nil }
+        guard let date = date(entry["timestamp"]) ?? date(message["timestamp"]) else { throw UsageFailure.invalidResponse }
+        if family != .deepseek, date < monthStart { return nil }
+        guard let id = label(entry["id"]) else { throw UsageFailure.invalidResponse }
         let usage = message["usage"] as? [String: Any] ?? [:]
         let cost = usage["cost"] as? [String: Any] ?? [:]
         var reported = decimal(cost["total"])
@@ -283,8 +355,8 @@ actor PiLocalSpend {
         if let currency = cost["currency"], currency as? String != "USD" { reported = nil }
         if let value = reported, value > 1_000_000_000 { reported = nil }
         let identity = [kind ?? "", id, String(date.timeIntervalSince1970)].joined(separator: "\n")
-        return Record(id: identity, date: date, provider: label(message["provider"]) ?? "", model: model,
-                      requestedModel: label(message["model"]) ?? model, reported: reported, tokens: tokens)
+        return Record(id: identity, date: date, family: family, service: service, provider: provider, model: model,
+                      requestedModel: label(message["model"]) ?? model, reported: reported, tokens: family == .deepseek ? tokens : nil)
     }
 
     private static func date(_ value: Any?) -> Date? {

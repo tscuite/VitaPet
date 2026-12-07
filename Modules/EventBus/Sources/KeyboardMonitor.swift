@@ -40,28 +40,14 @@ public final class KeyboardMonitor: EventSource, @unchecked Sendable {
         self.publicationTracker = publicationTracker
 
         globalMonitor = addGlobalMonitor { event in
-            publicationTracker.publish(
-                .hotkeyPressed(
-                    keyCode: event.keyCode,
-                    modifiers: UInt32(event.modifierFlags.rawValue)
-                ),
-                to: eventBus
-            )
+            guard let hotkey = Self.hotkeyEvent(for: event) else { return }
+            publicationTracker.publish(hotkey, to: eventBus)
         }
 
         localMonitor = addLocalMonitor { event in
-            publicationTracker.publish(
-                .hotkeyPressed(
-                    keyCode: event.keyCode,
-                    modifiers: UInt32(event.modifierFlags.rawValue)
-                ),
-                to: eventBus
-            )
-
-            return Self.isChatHotkey(
-                keyCode: event.keyCode,
-                modifierFlags: event.modifierFlags
-            ) ? nil : event
+            guard let hotkey = Self.hotkeyEvent(for: event) else { return event }
+            publicationTracker.publish(hotkey, to: eventBus)
+            return nil
         }
     }
 
@@ -80,6 +66,24 @@ public final class KeyboardMonitor: EventSource, @unchecked Sendable {
         isStarted = false
         await publicationTracker?.drain()
         publicationTracker = nil
+    }
+
+    private static func hotkeyEvent(for event: NSEvent) -> AppEvent? {
+        let modifiers = event.modifierFlags
+        guard isChatHotkey(keyCode: event.keyCode, modifierFlags: modifiers)
+            || isPauseHotkey(keyCode: event.keyCode, modifierFlags: modifiers) else { return nil }
+        return .hotkeyPressed(keyCode: event.keyCode, modifiers: UInt32(modifiers.rawValue))
+    }
+
+    /// KuroCat's pause hotkey (Option+Shift+P) toggles the companions without a menu trip.
+    public static func isPauseHotkey(keyCode: UInt16, modifiers: UInt32) -> Bool {
+        isPauseHotkey(keyCode: keyCode, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(modifiers)))
+    }
+
+    public static func isPauseHotkey(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        keyCode == 35 && modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .isSuperset(of: [.option, .shift])
     }
 
     public static func isChatHotkey(keyCode: UInt16, modifiers: UInt32) -> Bool {

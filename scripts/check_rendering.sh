@@ -19,7 +19,8 @@ if [ ! -f "$BIN/RenderEngine.o" ]; then
 fi
 cp -R "$BIN/VitaPet_RenderEngine.bundle" "$CHECK/"
 swiftc -sdk "$SDK" -target "$(uname -m)-apple-macosx14.0" -swift-version 6 -strict-concurrency=complete \
-  -parse-as-library -I "$BIN" "$BIN/RenderEngine.o" scripts/RenderEngineChecks.swift -o "$CHECK/RenderEngineChecks"
+  -parse-as-library -I "$BIN" "$BIN/RenderEngine.o" App/Sources/TypingActivityMonitor.swift App/Sources/MouseActivityMonitor.swift \
+  scripts/RenderEngineChecks.swift -o "$CHECK/RenderEngineChecks"
 # SKView needs live display updates to settle into the static-fallback cadence;
 # a sleeping display pauses the display link and fails the responsiveness preconditions.
 if command -v caffeinate >/dev/null 2>&1; then

@@ -15,6 +15,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
 
     private var manifest: SpriteManifest
     private let resourceBundle: Bundle
+    private let usesLiveModel: Bool
+    private var livePet: LivePetView?
     private let animationKey = "RenderEngine.PetAnimation"
     private let effectKey = "RenderEngine.PetEffect"
     private let cadenceKey = "RenderEngine.RenderCadence"
@@ -23,19 +25,31 @@ public final class PetScene: SKScene, @unchecked Sendable {
     private var cachedPlaceholderTexture: SKTexture?
     private var renderWorkload: RenderWorkload = .staticFrame
     private var renderingVisible = true
+    private var deskChoice: DeskChoice?
+    private var lastSecureCovering = false
     private var staticRedrawCoordinator = StaticRedrawCoordinator()
     private var animationGeneration: UInt = 0
+    private var typingReturnState: AnimationState?
+    /// The sprite action currently mirrored onto the 3D model, if any.
+    private var spriteDrivenState: AnimationState?
     private var facingDirection: HorizontalDirection = .right
     private weak var idleLayer: CALayer?
     private var idleMagnificationFilter: CALayerContentsFilter = .linear
     private let idleIntroKey = "RenderEngine.IdleIntro"
     private let idleBreathingKey = "RenderEngine.IdleBreathing"
 
+    /// Pack IDs that mount the live 3D keyboard cat, one per coat (see SpritePackLoader.catPackCoats).
+    public static let catPackIDs = Set(SpritePackLoader.catPackCoats.keys)
+
     private var redrawWorkload: RenderWorkload { idleLayer == nil ? renderWorkload : .staticFrame }
 
-    public init(size: CGSize, manifest: SpriteManifest, resourceBundle: Bundle? = nil) {
+
+    public init(
+        size: CGSize, manifest: SpriteManifest, resourceBundle: Bundle? = nil, usesLiveModel: Bool = false
+    ) {
         self.manifest = manifest
         self.resourceBundle = resourceBundle ?? RenderEngineResourceBundle.current
+        self.usesLiveModel = usesLiveModel
         self.petNode = SKSpriteNode(texture: nil, color: .clear, size: size)
         super.init(size: size)
 
@@ -57,10 +71,14 @@ public final class PetScene: SKScene, @unchecked Sendable {
 
     public override func didMove(to view: SKView) {
         super.didMove(to: view)
+        mountLivePet(in: view)
         requestStaticRedrawIfNeeded()
     }
 
     public override func willMove(from view: SKView) {
+        livePet?.stopTyping()
+        livePet?.stopPointer()
+        livePet?.removeFromSuperview()
         endLayerIdle(resumeEffect: true)
         super.willMove(from: view)
     }
@@ -73,6 +91,14 @@ public final class PetScene: SKScene, @unchecked Sendable {
 
     public override func didFinishUpdate() {
         super.didFinishUpdate()
+
+        // Reuse the hidden sprite's timing and transforms for special 3D actions.
+        if let livePet, livePet.followsSpriteMotion {
+            livePet.applySpriteMotion(
+                xScale: Float(petNode.xScale), yScale: Float(petNode.yScale), rotation: Float(petNode.zRotation),
+                dx: Float(petNode.position.x - size.width / 2), dy: Float(petNode.position.y - size.height / 2)
+            )
+        }
 
         guard let settleToken = staticRedrawCoordinator.didFinishUpdate() else { return }
         DispatchQueue.main.async { [weak self] in
@@ -90,9 +116,108 @@ public final class PetScene: SKScene, @unchecked Sendable {
         }
     }
 
+    /// Fired exactly when a visible strike/paw-tap starts; the App layer maps it to a click sound.
+    public var onCompanionStrike: ((UInt16) -> Void)?
+    /// The desk alone while the cat walks off, so the host can leave it where it stood.
+    public var onDeskParked: ((NSImage) -> Void)?
+    public var onDeskReturned: (() -> Void)?
+
+    public func reactToTyping(keyCode: UInt16? = nil, restoring state: AnimationState) {
+        guard renderingVisible else { return }
+        if let livePet {
+            guard livePet.hasDesk else { return }
+            // Bring the cat back from a special action so the strike lands on a real key.
+            if keyCode != nil, livePet.followsSpriteMotion {
+                _ = setLivePose(for: .idle)
+            }
+            if let keyCode, livePet.press(keyCode) {
+                onCompanionStrike?(keyCode)
+            }
+            return
+        }
+        // Sprite-only packs keep the existing paw-tap; playAnimation removes the sprite actions
+        // it replaces, so an in-flight pose can be interrupted for the tap.
+        guard typingReturnState == nil,
+              let tap = manifest.states[AnimationState.pawTap.rawValue], !tap.frames.isEmpty else { return }
+        if let keyCode { onCompanionStrike?(keyCode) }
+        playAnimation(for: .pawTap, typingReturnState: state)
+    }
+
+    public func stopTypingReaction() {
+        livePet?.stopTyping()
+        guard let state = typingReturnState else { return }
+        playAnimation(for: state)
+    }
+
+    /// Key release only fades the live cat's key bubble.
+    public func releaseTyping(keyCode: UInt16) {
+        livePet?.release(keyCode)
+    }
+
+    public var supportsPointerCompanion: Bool { livePet?.supportsPointer == true }
+
+
+    public func reactToPointer(at position: CGPoint, action: PointerCompanionAction) {
+        guard renderingVisible else { return }
+        livePet?.reactToPointer(at: position, action: action)
+    }
+
+    /// KuroCat's password eyes: Secure Input closes the live cat's eyes, nothing else.
+    public func setSecureInputCoveringEyes(_ active: Bool) {
+        lastSecureCovering = active
+        livePet?.setCoveringEyes(active)
+    }
+
+    /// Swaps the live cat's coat. The rig is shared, so typing, mouse and poses keep working.
+    /// Per-pet desk knobs; nil keeps each pack's own defaults.
+    private struct DeskChoice {
+        var layout: String
+        var facesCat: Bool
+        var headset: Bool
+        var collar: String
+    }
+
+    public func setDesk(layout: String, facesCat: Bool, headset: Bool, collar: String) {
+        deskChoice = DeskChoice(layout: layout, facesCat: facesCat, headset: headset, collar: collar)
+        rebuildLivePet()
+    }
+
+    /// A click in the head region purrs; returns whether the live cat consumed it.
+    public func patLiveSiameseHead(at point: CGPoint, size: CGSize) -> Bool {
+        guard renderingVisible, let livePet, !livePet.followsSpriteMotion else { return false }
+        return livePet.patHeadIfHit(at: point, in: size)
+    }
+
+    public func stopPointerReaction() {
+        livePet?.stopPointer()
+    }
+
+    @discardableResult
+    public func setInputGuardWag(_ active: Bool) -> Bool {
+        if active { return renderingVisible && livePet?.wagTail(repeating: true) == true }
+        livePet?.stopTailWag(repeatingOnly: true)
+        return false
+    }
+
     public func playAnimation(for state: AnimationState) {
+        playAnimation(for: state, typingReturnState: nil)
+    }
+
+    private func playAnimation(for state: AnimationState, typingReturnState: AnimationState?) {
+        if state == .tailWag, livePet?.wagTail() == true { return }
+
         if let plan = ActionComboPlanner.plan(for: state) {
             playActionCombo(plan)
+            return
+        }
+
+        if setLivePose(for: state) {
+            petNode.removeAction(forKey: animationKey)
+            petNode.removeAction(forKey: effectKey)
+            petNode.removeAction(forKey: cadenceKey)
+            resetNodeTransform()
+            animationGeneration &+= 1
+            setRenderWorkload(.staticFrame)
             return
         }
 
@@ -109,6 +234,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
         petNode.removeAction(forKey: effectKey)
         petNode.removeAction(forKey: cadenceKey)
         resetNodeTransform()
+        self.typingReturnState = typingReturnState
         petNode.texture = firstTexture
         petNode.size = size  // Fill the scene, not the texture's natural size
         animationGeneration &+= 1
@@ -120,7 +246,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
             if let layer = view.layer, CATransform3DIsIdentity(layer.transform) {
                 idleLayer = layer
                 idleMagnificationFilter = layer.magnificationFilter
-                layer.magnificationFilter = .nearest
+                layer.magnificationFilter = manifest.pixelArt == false ? .linear : .nearest
                 setRenderWorkload(.continuous)
                 return
             }
@@ -132,8 +258,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
             resize: false,
             restore: false
         )
-        let effect = visualEffect(for: state)
-        let repeats = config.loop && state != .idle
+        let effect = typingReturnState == nil ? visualEffect(for: state) : nil
+        let repeats = typingReturnState == nil && config.loop && state != .idle
         let restingWorkload: RenderWorkload = repeats
             ? .spriteLoop(frameCount: textures.count, frameInterval: config.frameInterval)
             : .staticFrame
@@ -164,7 +290,13 @@ public final class PetScene: SKScene, @unchecked Sendable {
             let activeDuration = max(animationDuration, effectDuration)
             let settleCadence = SKAction.run { [weak self] in
                 guard let self, self.animationGeneration == generation else { return }
-                self.setRenderWorkload(restingWorkload)
+                if typingReturnState != nil {
+                    self.stopTypingReaction()
+                } else if let state = self.spriteDrivenState, state != .drag, self.setLivePose(for: .idle) {
+                    self.setRenderWorkload(.staticFrame)
+                } else {
+                    self.setRenderWorkload(restingWorkload)
+                }
             }
             petNode.run(
                 SKAction.sequence([
@@ -186,6 +318,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
     }
 
     private func playActionCombo(_ plan: ActionComboPlan) {
+        _ = setLivePose(for: nil)
         petNode.removeAction(forKey: animationKey)
         petNode.removeAction(forKey: effectKey)
         petNode.removeAction(forKey: cadenceKey)
@@ -212,6 +345,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
             guard let self, self.animationGeneration == generation else { return }
             self.resetNodeTransform()
             self.applyInitialTexture()
+            _ = self.setLivePose(for: .idle)
             self.setRenderWorkload(.staticFrame)
         }
         petNode.run(SKAction.sequence(segmentActions + [finish]), withKey: animationKey)
@@ -810,6 +944,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
     }
 
     private func resetNodeTransform() {
+        typingReturnState = nil
         endLayerIdle()
         switch facingDirection {
         case .left:
@@ -903,6 +1038,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
         animationGeneration &+= 1
         let generation = animationGeneration
 
+        _ = setLivePose(for: nil)
         petNode.texture = seriousTexture
         petNode.size = size
         setRenderWorkload(.continuous)
@@ -986,6 +1122,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
         let finish = SKAction.run { [weak self] in
             guard let self, self.animationGeneration == generation else { return }
             self.resetNodeTransform()
+            _ = self.setLivePose(for: .idle)
             self.setRenderWorkload(.staticFrame)
         }
         let full = SKAction.sequence([rearUp, braceHold, flipSequence, landing, punchCombo, finish])
@@ -1031,6 +1168,12 @@ public final class PetScene: SKScene, @unchecked Sendable {
     public func setRenderingVisible(_ isVisible: Bool) {
         guard renderingVisible != isVisible else { return }
         renderingVisible = isVisible
+        livePet?.isHidden = !isVisible
+        if !isVisible {
+            livePet?.stopTailWag()
+            stopTypingReaction()
+            stopPointerReaction()
+        }
         requestStaticRedrawIfNeeded()
     }
 
@@ -1127,6 +1270,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
     }
 
     public func loadSpritePack(from directory: URL?) {
+        typingReturnState = nil
         endLayerIdle()
         if let directory,
            let manifest = try? SpritePackLoader.loadManifest(from: directory) {
@@ -1144,7 +1288,83 @@ public final class PetScene: SKScene, @unchecked Sendable {
         petNode.removeAction(forKey: cadenceKey)
         animationGeneration &+= 1
         applyInitialTexture()
+
+        rebuildLivePet()
         setRenderWorkload(.staticFrame)
+    }
+
+
+    private func rebuildLivePet() {
+        livePet?.stopTyping()
+        livePet?.stopPointer()
+        livePet?.removeFromSuperview()
+        livePet = nil
+        spriteDrivenState = nil
+        petNode.isHidden = false
+        guard usesLiveModel else { return }
+
+        func deskConfig(_ base: DeskConfig) -> DeskConfig {
+            guard let deskChoice else { return base }
+            var config = base
+            config.layout = deskChoice.layout == "compact" ? .compact : .full
+            config.facesCat = deskChoice.facesCat
+            config.headset = deskChoice.headset
+            config.collar = CollarColor(rawValue: deskChoice.collar) ?? .none
+            return config
+        }
+
+        // Only load models shipped in the bundle, never scenes from imported packs.
+        switch spritePackDirectory?.lastPathComponent {
+        case let packID? where SpritePackLoader.catPackCoats[packID] != nil:
+            if let coat = SpritePackLoader.catPackCoats[packID],
+               let url = resourceBundle.url(forResource: coat, withExtension: "scn",
+                                            subdirectory: "Resources/Siamese3D/Cats") {
+                livePet = LivePetView(modelURL: url, hasDesk: true, modelName: "cat",
+                                      desk: deskConfig(DeskConfig()))
+            }
+        case SpritePackLoader.kimiCatPackID:
+            if let url = resourceBundle.url(forResource: "siamese", withExtension: "scn",
+                                            subdirectory: "Resources/Siamese3D/Cats") {
+                livePet = LivePetView(modelURL: url, hasDesk: true, modelName: "cat",
+                                      desk: deskConfig(.kimiCat))
+            }
+        default:
+            return
+        }
+
+        livePet?.onLeaveDesk = { [weak self] desk in self?.onDeskParked?(desk) }
+        livePet?.onReturnDesk = { [weak self] in self?.onDeskReturned?() }
+        if lastSecureCovering { livePet?.setCoveringEyes(true) }
+        _ = setLivePose(for: .idle)
+        if let view { mountLivePet(in: view) }
+    }
+
+    private func mountLivePet(in view: SKView) {
+        guard let livePet else { return }
+        livePet.frame = view.bounds
+        view.addSubview(livePet)
+    }
+
+    /// Returns false for actions that still need the hidden sprite to drive their motion.
+    private func setLivePose(for state: AnimationState?) -> Bool {
+        guard let livePet else { return false }
+        petNode.isHidden = true
+        // shortcut: special actions keep their existing sprite timing until they have 3D poses.
+        switch state {
+        case .idle, .sit, .type, .chat, .read, .write, .listen, .alert, .lookAround, .guardDuty, .stargaze, .meditate:
+            livePet.resetPose()
+            livePet.setSleeping(false)
+            spriteDrivenState = nil
+        case .sleep, .nap, .dream:
+            livePet.resetPose()
+            livePet.setSleeping(true)
+            spriteDrivenState = nil
+        default:
+            livePet.beginSpriteMotion()
+            spriteDrivenState = state
+        }
+        livePet.isHidden = !renderingVisible
+        return !livePet.followsSpriteMotion
     }
 
     private func applyInitialTexture() {
@@ -1181,27 +1401,17 @@ public final class PetScene: SKScene, @unchecked Sendable {
             return cached === cachedPlaceholderTexture ? nil : cached
         }
 
-        if let spritePackDirectory {
-            let textureURL = spritePackDirectory.appendingPathComponent("\(name).png")
-            if let image = NSImage(contentsOf: textureURL) {
-                let texture = SKTexture(image: image)
-                texture.filteringMode = .nearest
-                textureCache[name] = texture
-                return texture
-            }
-            return nil
-        }
+        let url = spritePackDirectory?.appendingPathComponent("\(name).png")
+            ?? resourceBundle.url(forResource: name, withExtension: "png", subdirectory: "Resources")
+            ?? resourceBundle.url(forResource: name, withExtension: "png")
+        guard let url, let image = NSImage(contentsOf: url) else { return nil }
 
-        if let url = resourceBundle.url(forResource: name, withExtension: "png", subdirectory: "Resources") ??
-                      resourceBundle.url(forResource: name, withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            let texture = SKTexture(image: image)
-            texture.filteringMode = .nearest
-            textureCache[name] = texture
-            return texture
-        }
-
-        return nil
+        let texture = SKTexture(image: image)
+        let smoothArt = manifest.pixelArt == false
+        texture.filteringMode = smoothArt ? .linear : .nearest
+        texture.usesMipmaps = smoothArt
+        textureCache[name] = texture
+        return texture
     }
 
     private func placeholderTexture() -> SKTexture {

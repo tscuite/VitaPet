@@ -50,7 +50,7 @@ public struct UsageBarSettingsView: View {
                 Text(L10n.tr("usage.surface.\(store.settings.surfaceStyle.rawValue)_hint"))
                     .font(.caption).foregroundStyle(.secondary)
                 slider("usage.horizontal_position", value: setting(\.horizontalPosition), range: 0...1)
-                slider("usage.scale", value: setting(\.scale), range: 0.6...1.8)
+                slider("usage.scale", value: setting(\.scale), range: 0.45...1.8)
                 slider("usage.opacity", value: setting(\.opacity), range: 0.3...1)
                 Text(L10n.tr("usage.opacity_hint")).font(.caption).foregroundStyle(.secondary)
                 Button(L10n.tr("usage.reset_position"), action: onResetPosition)

@@ -236,9 +236,17 @@ public final class ChatViewModel {
             && activeStreamingMessageId == messageId
     }
 
-    public func addExternalMessage(_ content: String) {
+    public func addExternalMessage(_ content: String, to conversationId: String? = nil) {
         let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedContent.isEmpty else {
+            return
+        }
+
+        if let conversationId {
+            // Quick-chat requests pin their conversation; a selection change mid-reply
+            // must not redirect the visible message.
+            ensureConversationExists(conversationId)
+            append(ChatMessage(role: .user, content: trimmedContent), to: conversationId)
             return
         }
 
@@ -248,6 +256,7 @@ public final class ChatViewModel {
 
     public func addAssistantMessage(
         _ content: String,
+        to conversationId: String? = nil,
         petId: UUID? = nil,
         petName: String? = nil,
         displayThinking: Bool = true
@@ -257,11 +266,17 @@ public final class ChatViewModel {
             return
         }
 
-        ensureSelectedConversation()
         let message = ChatMessage(role: .assistant, content: trimmedContent, petId: petId, petName: petName)
         if !displayThinking {
             capturedShowThinking[message.id] = false
         }
+        if let conversationId {
+            ensureConversationExists(conversationId)
+            append(message, to: conversationId)
+            return
+        }
+
+        ensureSelectedConversation()
         appendToCurrentConversation(message)
     }
 

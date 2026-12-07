@@ -96,6 +96,7 @@ private struct UsageProviderCell: View {
     @Environment(\.usageReduceMotion) private var reduceMotion
     @Environment(\.usageReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var showDetails = false
     @State private var spin: Double = 0
     @FocusState private var isFocused: Bool
@@ -161,13 +162,8 @@ private struct UsageProviderCell: View {
                 .opacity(reading.status == .ready ? 1 : (reduceTransparency ? 0.75 : 0.45))
                 .scaleEffect(isRefreshing ? 0.93 : 1)
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.62), value: isRefreshing)
-                Text(valueText)
-                    .font(.system(size: UsageNotchLayout.percentFontSize * scale, weight: .semibold))
-                    .monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86), value: valueText)
-                    .frame(height: UsageNotchLayout.percentLineHeight * scale)
+                // The percent label moved to the hover card only; keep the cell frame so the
+                // notch geometry and hit testing stay identical.
             }
             .frame(width: UsageNotchLayout.ringDiameter * scale, height: UsageNotchLayout.cellExtent * scale)
             .contentShape(Rectangle())
@@ -192,19 +188,26 @@ private struct UsageProviderCell: View {
         .onChange(of: store.settings.monitoringEnabled) { _, enabled in
             if !enabled { showDetails = false }
         }
-        .help("\(provider.displayName) · \(UsagePresentation.status(reading.status)) · \(valueDescription)")
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { showDetails = false }
+        }
+        .help(isEnabled ? "\(provider.displayName) · \(UsagePresentation.status(reading.status)) · \(valueDescription)" : "")
         .accessibilityLabel(provider.displayName)
         .accessibilityValue(isRefreshing ? L10n.tr("usage.refreshing") : "\(valueDescription), \(UsagePresentation.status(reading.status))")
         .accessibilityHint(L10n.tr("usage.details_hint"))
-        .accessibilityAction(named: Text(L10n.tr("usage.show_details"))) { showDetails = true }
+        .accessibilityAction(named: Text(L10n.tr("usage.show_details"))) {
+            if isEnabled { showDetails = true }
+        }
         .background {
-            // Every provider uses the original glass silhouette; DeepSeek's local ledger draws the same rows.
-            UsageHoverCard(isPresented: $showDetails, edge: store.settings.edge,
-                           surfaceStyle: store.settings.surfaceStyle, reduceTransparency: reduceTransparency) { tailOffset in
-                UsageCodexReadingDetail(store: store, provider: provider, tailOffset: tailOffset)
-                    .environment(\.colorScheme, colorScheme)
-                    .environment(\.usageReduceTransparency, reduceTransparency)
-                    .environment(\.usageTooltipSurfaceStyle, store.settings.surfaceStyle)
+            // AppKit can replay a hover enter independently of the event tap.
+            if isEnabled {
+                UsageHoverCard(isPresented: $showDetails, edge: store.settings.edge,
+                               surfaceStyle: store.settings.surfaceStyle, reduceTransparency: reduceTransparency) { tailOffset in
+                    UsageCodexReadingDetail(store: store, provider: provider, tailOffset: tailOffset)
+                        .environment(\.colorScheme, colorScheme)
+                        .environment(\.usageReduceTransparency, reduceTransparency)
+                        .environment(\.usageTooltipSurfaceStyle, store.settings.surfaceStyle)
+                }
             }
         }
     }
@@ -219,6 +222,7 @@ private struct UsageSettingsOrb: View {
     let action: () -> Void
     @Environment(\.usageReduceMotion) private var reduceMotion
     @Environment(\.usageReduceTransparency) private var reduceTransparency
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
     @State private var spins = 0
 
@@ -246,34 +250,20 @@ private struct UsageSettingsOrb: View {
             }
             .frame(width: 2 * UsageNotchLayout.curlRadius * scale, height: 2 * UsageNotchLayout.curlRadius * scale)
             .background {
-                UsageHoverTracking { hovered = $0 }
-                    .frame(width: 2 * UsageNotchLayout.orbExtent * scale, height: 2 * UsageNotchLayout.orbExtent * scale)
+                if isEnabled {
+                    UsageHoverTracking { hovered = $0 }
+                        .frame(width: 2 * UsageNotchLayout.orbExtent * scale, height: 2 * UsageNotchLayout.orbExtent * scale)
+                }
             }
             .contentShape(Circle().inset(by: (UsageNotchLayout.curlRadius - UsageNotchLayout.orbExtent) * scale))
             .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.7), value: hovered)
         }
         .buttonStyle(.plain)
-        .help(L10n.tr("usage.settings"))
-        .accessibilityLabel(L10n.tr("usage.settings"))
-    }
-}
-
-@MainActor
-struct UsageLocalSpendDetail: View {
-    var spend: UsageLocalSpend?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.tr("usage.spend.estimate")).font(.subheadline.weight(.medium))
-            LabeledContent(L10n.tr("usage.spend.today"), value: UsagePresentation.budgetPercent(spend?.today.usd))
-            LabeledContent(L10n.tr("usage.spend.last7days"), value: UsagePresentation.budgetPercent(spend?.last7Days.usd))
-            LabeledContent(L10n.tr("usage.spend.last30days"), value: UsagePresentation.budgetPercent(spend?.last30Days.usd))
-            if let spend {
-                ForEach(UsagePresentation.spendNotes(spend), id: \.self) { line in
-                    Text(line).foregroundStyle(.secondary)
-                }
-            }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { hovered = false }
         }
-        .font(.caption).monospacedDigit()
+        .help(isEnabled ? L10n.tr("usage.settings") : "")
+        .accessibilityLabel(L10n.tr("usage.settings"))
     }
 }
 
@@ -303,8 +293,8 @@ struct UsageHoverCard<Content: View>: NSViewRepresentable {
     let reduceTransparency: Bool
     @ViewBuilder let content: (CGFloat) -> Content
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-    func updateNSView(_ view: Anchor, context: Context) {
+    func makeNSView(context: Context) -> UsageHoverCardAnchor { UsageHoverCardAnchor() }
+    func updateNSView(_ view: UsageHoverCardAnchor, context: Context) {
         view.setPresented = { if isPresented != $0 { isPresented = $0 } }
         view.edge = edge
         view.panel.appearance = surfaceStyle.panelAppearance(reduceTransparency: reduceTransparency)
@@ -317,18 +307,24 @@ struct UsageHoverCard<Content: View>: NSViewRepresentable {
         }
         if isPresented { view.present() } else { view.close() }
     }
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
+    static func dismantleNSView(_ view: UsageHoverCardAnchor, coordinator: ()) {
         view.close()
         view.renderContent = { _ in AnyView(EmptyView()) }
         view.setPresented = { _ in }
     }
+}
 
-    final class Anchor: UsageHoverTrackingView {
+/// File-scope so checks can reference the anchor without a generic specialization of
+/// the card view; each specialization nested its own Anchor class.
+@MainActor
+final class UsageHoverCardAnchor: UsageHoverTrackingView {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: AnyView(EmptyView()))
         var setPresented: (Bool) -> Void = { _ in }
         var renderContent: (CGFloat) -> AnyView = { _ in AnyView(EmptyView()) }
         var edge: UsageBarEdge = .top
+        /// Tests inject a synthetic cursor; production reads the real one.
+        var cursorLocation: () -> NSPoint = { NSEvent.mouseLocation }
         private var closeTask: Task<Void, Never>?
         private var hasContent = false
         override init(frame frameRect: NSRect) {
@@ -340,7 +336,15 @@ struct UsageHoverCard<Content: View>: NSViewRepresentable {
             panel.contentView = host
         }
         required init?(coder: NSCoder) { nil }
-        override func mouseEntered(with event: NSEvent) { cancelClose(); setPresented(true); present() }
+        override func mouseEntered(with event: NSEvent) {
+            // AppKit can replay a stale enter after relayout or window-order changes; only a
+            // cursor actually on the anchor may open the card, and every open arms the self-heal.
+            guard anchorScreenRect?.contains(cursorLocation()) == true else { return }
+            cancelClose()
+            setPresented(true)
+            present()
+            scheduleClose()
+        }
         override func mouseExited(with event: NSEvent) { scheduleClose() }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -372,17 +376,29 @@ struct UsageHoverCard<Content: View>: NSViewRepresentable {
             }
         }
         func cancelClose() { closeTask?.cancel(); closeTask = nil }
+        /// The card content rebuilds on every timeline tick, so its tracking area can be
+        /// installed while the cursor is already inside it — such an area never fires
+        /// mouseEntered, so no mouseExited will ever arrive either. Re-check instead of
+        /// trusting a paired exit: while the cursor stays on the card or the anchor keep
+        /// watching, and close as soon as it leaves both.
         func scheduleClose() {
             cancelClose()
             closeTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self else { return }
-                if self.panel.frame.contains(NSEvent.mouseLocation) { return }
+                let cursor = self.cursorLocation()
+                if self.panel.frame.contains(cursor) || self.anchorScreenRect?.contains(cursor) == true {
+                    self.scheduleClose()
+                    return
+                }
                 self.close(); self.setPresented(false)
             }
         }
+        private var anchorScreenRect: CGRect? {
+            guard let window else { return nil }
+            return window.convertToScreen(convert(bounds, to: nil))
+        }
     }
-}
 
 /// Shared native tracking for the settings handle, provider cells and popover buttons.
 @MainActor
@@ -415,9 +431,9 @@ struct UsageHoverPopover<Content: View>: NSViewRepresentable {
     let reduceMotion: Bool
     @ViewBuilder let content: () -> Content
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func makeNSView(context: Context) -> UsageHoverPopoverAnchor { UsageHoverPopoverAnchor() }
 
-    func updateNSView(_ view: Anchor, context: Context) {
+    func updateNSView(_ view: UsageHoverPopoverAnchor, context: Context) {
         view.setPresented = { if isPresented != $0 { isPresented = $0 } }
         view.edge = edge == .top ? .minY : .maxY
         view.popover.animates = !reduceMotion
@@ -432,19 +448,23 @@ struct UsageHoverPopover<Content: View>: NSViewRepresentable {
         if isPresented { view.present() } else { view.close() }
     }
 
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
+    static func dismantleNSView(_ view: UsageHoverPopoverAnchor, coordinator: ()) {
         view.close()
         view.clearContent()
         view.renderContent = { AnyView(EmptyView()) }
         view.setPresented = { _ in }
     }
+}
 
-    final class Anchor: UsageHoverTrackingView, NSPopoverDelegate {
+@MainActor
+final class UsageHoverPopoverAnchor: UsageHoverTrackingView, NSPopoverDelegate {
         let popover = NSPopover()
         let host = NSHostingController(rootView: AnyView(EmptyView()))
         var setPresented: (Bool) -> Void = { _ in }
         var renderContent: () -> AnyView = { AnyView(EmptyView()) }
         var edge: NSRectEdge = .minY
+        /// Tests inject a synthetic cursor; production reads the real one.
+        var cursorLocation: () -> NSPoint = { NSEvent.mouseLocation }
         private var closeTask: Task<Void, Never>?
         private var hasContent = false
 
@@ -457,9 +477,11 @@ struct UsageHoverPopover<Content: View>: NSViewRepresentable {
 
         required init?(coder: NSCoder) { nil }
         override func mouseEntered(with event: NSEvent) {
+            guard anchorScreenRect?.contains(cursorLocation()) == true else { return }
             cancelClose()
             setPresented(true)
             present()
+            scheduleClose()
         }
         override func mouseExited(with event: NSEvent) { scheduleClose() }
         override func viewDidMoveToWindow() {
@@ -485,13 +507,21 @@ struct UsageHoverPopover<Content: View>: NSViewRepresentable {
             }
         }
         func cancelClose() { closeTask?.cancel(); closeTask = nil }
+        /// Same self-healing policy as the hover card: the popover content rebuilds on
+        /// timeline ticks, so a tracking area installed under the cursor never fires the
+        /// paired enter/exit. Keep re-checking while the cursor is on the popover or the
+        /// anchor; close once it leaves both.
         func scheduleClose() {
             cancelClose()
             closeTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self else { return }
-                // Crossing the gap to the popover must not dismiss its refresh/settings buttons.
-                if let frame = self.host.view.window?.frame, frame.contains(NSEvent.mouseLocation) { return }
+                let cursor = self.cursorLocation()
+                if let frame = self.host.view.window?.frame, frame.contains(cursor) { self.scheduleClose(); return }
+                if self.anchorScreenRect?.contains(cursor) == true {
+                    self.scheduleClose()
+                    return
+                }
                 self.close()
                 self.setPresented(false)
             }
@@ -502,5 +532,8 @@ struct UsageHoverPopover<Content: View>: NSViewRepresentable {
             clearContent()
             setPresented(false)
         }
+        private var anchorScreenRect: CGRect? {
+            guard let window else { return nil }
+            return window.convertToScreen(convert(bounds, to: nil))
+        }
     }
-}

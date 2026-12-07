@@ -79,69 +79,6 @@ extension UsageTooltipSplitRow where Accessory == EmptyView {
     }
 }
 
-private struct CodexMetric: Identifiable {
-    let id: String
-    let value: String
-    let label: String
-}
-
-private struct CodexMetricList: View {
-    let metrics: [CodexMetric]
-    @Environment(\.tooltipSecondaryInk) private var secondaryInk
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: UsageTooltipLayout.codexMetricRowGap) {
-            ForEach(metrics) { metric in
-                HStack(alignment: .firstTextBaseline, spacing: UsageTooltipLayout.px(20)) {
-                    Text(metric.label)
-                        .font(UsageTooltipLayout.bodyFont)
-                        .foregroundStyle(UsageTooltipPalette.textPrimary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-
-                    Text(metric.value)
-                        .font(UsageTooltipLayout.bodyFont)
-                        .foregroundStyle(secondaryInk)
-                        .lineLimit(1)
-                        .monospacedDigit()
-                }
-                .frame(height: UsageTooltipLayout.codexMetricRowHeight)
-            }
-        }
-        .frame(height: UsageTooltipLayout.codexMetricHeight)
-    }
-}
-
-private struct CodexDailyUsageChart: View {
-    let buckets: [CodexTokenUsage.DailyBucket]
-    let maximum: Int
-    @Environment(\.tooltipSecondaryInk) private var secondaryInk
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .bottomLeading) {
-                Rectangle()
-                    .fill(UsageTooltipPalette.ringTrack)
-                    .frame(height: UsageTooltipLayout.hairline)
-
-                HStack(alignment: .bottom, spacing: UsageTooltipLayout.px(4)) {
-                    ForEach(buckets) { bucket in
-                        RoundedRectangle(cornerRadius: UsageTooltipLayout.px(3), style: .continuous)
-                            .fill(secondaryInk)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: proxy.size.height
-                                   * CGFloat(bucket.tokens) / CGFloat(maximum))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
-        }
-        .frame(height: UsageTooltipLayout.codexChartHeight)
-        .clipped()
-    }
-}
-
 /// Unused rate-limit resets on this account.
 private struct UsageResetCreditsSection: View {
     let credits: UsageResetCredits
@@ -218,66 +155,6 @@ private struct UsageResetCreditsSection: View {
     }
 }
 
-/// Account-wide Codex activity. Unlike the quota rows above, this is sourced
-/// from the Codex profile usage endpoint and is not a local estimate.
-private struct CodexUsageSection: View {
-    let usage: CodexTokenUsage
-    let now: Date
-
-    private var buckets: [CodexTokenUsage.DailyBucket] {
-        usage.last30Days(now: now)
-    }
-
-    private var maximum: Int {
-        max(1, buckets.map(\.tokens).max() ?? 0)
-    }
-
-    private var todayText: String {
-        usage.usageToday(now: now).map { UsageTokenFormat.tokens($0) } ?? L10n.tr("usage.codex.pending")
-    }
-
-    private var metrics: [CodexMetric] {
-        let summary = usage.summary
-        return [
-            CodexMetric(id: "lifetime", value: UsageTokenFormat.tokens(summary?.lifetimeTokens),
-                        label: L10n.tr("usage.codex.lifetime")),
-            CodexMetric(id: "peak", value: UsageTokenFormat.tokens(summary?.peakDailyTokens),
-                        label: L10n.tr("usage.codex.peak")),
-            CodexMetric(id: "longest", value: UsageTokenFormat.duration(
-                seconds: summary?.longestRunningTurnSeconds), label: L10n.tr("usage.codex.longest_chat")),
-            CodexMetric(id: "current-streak", value: UsageTokenFormat.days(
-                summary?.currentStreakDays), label: L10n.tr("usage.codex.current_streak")),
-            CodexMetric(id: "longest-streak", value: UsageTokenFormat.days(
-                summary?.longestStreakDays), label: L10n.tr("usage.codex.longest_streak"))
-        ]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(UsageTooltipPalette.ringTrack)
-                .frame(height: UsageTooltipLayout.hairline)
-                .padding(.top, UsageTooltipLayout.codexUsageTop)
-
-            CodexMetricList(metrics: metrics)
-                .padding(.top, UsageTooltipLayout.codexMetricTop)
-                .padding(.bottom, UsageTooltipLayout.codexMetricBottom)
-
-            Rectangle()
-                .fill(UsageTooltipPalette.ringTrack)
-                .frame(height: UsageTooltipLayout.hairline)
-
-            UsageTooltipSplitRow(leading: L10n.tr("usage.codex.today"), trailing: todayText)
-                .padding(.top, UsageTooltipLayout.blockSpacing)
-            UsageTooltipSplitRow(leading: L10n.tr("usage.codex.last30"),
-                     trailing: UsageTokenFormat.tokens(usage.usageInLast30Days(now: now)))
-                .padding(.top, UsageTooltipLayout.codexUsageRowGap)
-            CodexDailyUsageChart(buckets: buckets, maximum: maximum)
-                .padding(.top, UsageTooltipLayout.codexChartTop)
-        }
-    }
-}
-
 /// Original LimitWindowRow's quota-only branch, including the used/left pair and pace.
 private struct UsageCodexWindowRow: View {
     let window: UsageLimit
@@ -334,7 +211,6 @@ struct UsageCodexTooltip: View {
     @Environment(\.usageTooltipSurfaceStyle) private var surfaceStyle
     @Environment(\.usageReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.tooltipSecondaryInk) private var secondaryInk
 
     private struct WindowGroup: Identifiable {
         let id: String
@@ -369,38 +245,30 @@ struct UsageCodexTooltip: View {
     }
     private var settings: UsageCodexSettings { reading.codexSettings ?? UsageCodexSettings() }
 
-    /// DeepSeek's local ledger drawn as the same rows GLM uses: today / last 7 /
-    /// last 30 days over the fixed US$100 budget, instead of account windows.
+    /// Match GLM's labels, but DeepSeek's session row still starts at local midnight.
     private var displayReading: UsageReading {
         guard reading.provider == .deepseek, let spend = reading.localSpend else { return reading }
         var result = reading
-        func limit(_ id: String, _ key: String, _ amount: Decimal?) -> UsageLimit? {
+        func limit(_ id: String, _ title: String, _ amount: Decimal?) -> UsageLimit? {
             guard let amount, !amount.isNaN, amount >= 0 else { return nil }
-            return UsageLimit(id: id, title: L10n.tr(key),
-                              usedFraction: NSDecimalNumber(decimal: amount / 100).doubleValue)
+            return UsageLimit(id: id, title: title, usedFraction: NSDecimalNumber(decimal: amount / 100).doubleValue)
         }
         result.limits = [
-            limit("today", "usage.spend.row.today", spend.today.usd),
-            limit("last7", "usage.spend.row.last7", spend.last7Days.usd),
-            limit("last30", "usage.spend.row.last30", spend.last30Days.usd)
+            limit("session", "Current session", spend.today.usd),
+            limit("weekly", "Weekly", spend.last7Days.usd)
         ].compactMap { $0 }
-        result.headlineID = "today"
+        result.headlineID = "session"
         result.plan = L10n.tr("usage.spend.estimate")
         return result
     }
 
-    /// The card's money line and ledger notes under DeepSeek's rows.
-    private var spendNotes: [String] {
-        guard reading.provider == .deepseek, let spend = reading.localSpend else { return [] }
-        return [String(format: L10n.tr("usage.spend.money_line"),
-                        UsagePresentation.money(spend.today.usd),
-                        UsagePresentation.money(spend.last7Days.usd),
-                        UsagePresentation.money(spend.last30Days.usd))]
-            + UsagePresentation.spendNotes(spend)
-    }
-
     var body: some View {
-        UsageTooltipShell(height: UsageTooltipLayout.height(reading: displayReading, now: now, statusMessage: statusMessage, extraNotes: spendNotes),
+        let costs = UsagePresentation.calendarCosts(reading.status == .disabled ? nil : reading.calendarSpend, now: now)
+        let costRowCount = (costs.today == nil ? 0 : 1) + (costs.month == nil ? 0 : 1)
+        let secondaryInk = UsageTooltipGlassContrast.secondaryInk(
+            surfaceStyle: surfaceStyle, colorScheme: colorScheme, reduceTransparency: reduceTransparency)
+        UsageTooltipShell(height: UsageTooltipLayout.height(reading: displayReading, now: now,
+                                                            statusMessage: statusMessage, costRowCount: costRowCount),
                           direction: direction, tailOffset: tailOffset) {
             VStack(alignment: .leading, spacing: 0) {
                 UsageTooltipHeader(title: L10n.tr("usage.\(displayReading.provider.rawValue).title"), subtitle: displayReading.plan, note: readingAge) {
@@ -448,23 +316,24 @@ struct UsageCodexTooltip: View {
                 if let credits = reading.resetCredits?.unexpired(at: now), credits.availableCount > 0 {
                     UsageResetCreditsSection(credits: credits, now: now)
                 }
-                if let usage = reading.tokenUsage { CodexUsageSection(usage: usage, now: now) }
-                if !spendNotes.isEmpty {
-                    VStack(alignment: .leading, spacing: UsageTooltipLayout.px(6)) {
-                        ForEach(spendNotes, id: \.self) { line in
-                            Text(line)
-                                .font(UsageTooltipLayout.bodyFont)
-                                .foregroundStyle(secondaryInk)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                if costRowCount > 0 {
+                    Rectangle()
+                        .fill(UsageTooltipPalette.ringTrack)
+                        .frame(height: UsageTooltipLayout.hairline)
+                        .padding(.top, UsageTooltipLayout.codexUsageTop)
+                    if let todayCost = costs.today {
+                        UsageTooltipSplitRow(leading: L10n.tr("usage.pi_cost.today"), trailing: todayCost, leadingColor: secondaryInk)
+                            .padding(.top, UsageTooltipLayout.blockSpacing)
                     }
-                    .padding(.top, UsageTooltipLayout.headerToBlock)
+                    if let monthCost = costs.month {
+                        UsageTooltipSplitRow(leading: L10n.tr("usage.pi_cost.month"), trailing: monthCost, leadingColor: secondaryInk)
+                            .padding(.top, costs.today == nil ? UsageTooltipLayout.blockSpacing : UsageTooltipLayout.codexUsageRowGap)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .id(displayReading.id + "-" + L10n.locale)
         }
-        .environment(\.tooltipSecondaryInk, UsageTooltipGlassContrast.secondaryInk(
-            surfaceStyle: surfaceStyle, colorScheme: colorScheme, reduceTransparency: reduceTransparency))
+        .environment(\.tooltipSecondaryInk, secondaryInk)
     }
 }

@@ -40,6 +40,25 @@ struct VitaPetApp {
 
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+
+        // Graceful SIGTERM quit: updaters signal the app instead of driving it via
+        // AppleScript, which macOS surfaces as a "Terminal accessed VitaPet" notice.
+        signal(SIGTERM, SIG_IGN)
+        let terminationSignalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        terminationSignalSource.setEventHandler {
+            MainActor.assumeIsolated {
+                // terminate() must not run inside the main-queue drain: the
+                // terminateLater reply is itself a main-queue block and would
+                // deadlock. Hop to the run loop first.
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        NSApp?.terminate(nil)
+                    }
+                }
+            }
+        }
+        terminationSignalSource.resume()
+
         app.run()
     }
 }

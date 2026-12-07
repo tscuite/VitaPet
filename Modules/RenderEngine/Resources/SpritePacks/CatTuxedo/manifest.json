@@ -1,0 +1,312 @@
+{
+  "name": "奶牛猫",
+  "version": "1.1.1",
+  "pixelArt": true,
+  "states": {
+    "idle": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "react": {
+      "frames": [
+        "react"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "drag": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "sleep": {
+      "frames": [
+        "sleep"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "sit": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "type": {
+      "frames": [
+        "left0",
+        "right0",
+        "left1",
+        "right1",
+        "left2",
+        "right2",
+        "left3",
+        "right3",
+        "left4",
+        "right4"
+      ],
+      "frameInterval": 0.07,
+      "loop": true
+    },
+    "pawTap": {
+      "frames": [
+        "left0",
+        "left1",
+        "left2",
+        "left3",
+        "left4",
+        "right0",
+        "right1",
+        "right2",
+        "right3",
+        "right4"
+      ],
+      "frameInterval": 0.055,
+      "loop": false
+    },
+    "breath": {
+      "frames": [
+        "idle",
+        "extra_breath_1",
+        "extra_breath_2",
+        "extra_breath_3",
+        "idle"
+      ],
+      "frameInterval": 0.28,
+      "loop": true
+    },
+    "bounce": {
+      "frames": [
+        "idle",
+        "extra_bounce_1",
+        "extra_bounce_2",
+        "extra_bounce_3",
+        "idle"
+      ],
+      "frameInterval": 0.13,
+      "loop": false
+    },
+    "nod": {
+      "frames": [
+        "idle",
+        "extra_nod_1",
+        "extra_nod_2",
+        "idle"
+      ],
+      "frameInterval": 0.13,
+      "loop": false
+    },
+    "headShake": {
+      "frames": [
+        "idle",
+        "extra_headShake_1",
+        "extra_headShake_2",
+        "idle"
+      ],
+      "frameInterval": 0.13,
+      "loop": false
+    },
+    "dance": {
+      "frames": [
+        "idle",
+        "extra_dance_1",
+        "extra_dance_2",
+        "idle"
+      ],
+      "frameInterval": 0.13,
+      "loop": true
+    },
+    "wake": {
+      "frames": [
+        "sleep",
+        "idle"
+      ],
+      "frameInterval": 0.3,
+      "loop": false
+    },
+    "celebrate": {
+      "frames": [
+        "idle",
+        "extra_bounce_1",
+        "extra_bounce_2",
+        "extra_bounce_3",
+        "idle"
+      ],
+      "frameInterval": 0.12,
+      "loop": false
+    },
+    "think": {
+      "frames": [
+        "idle",
+        "extra_nod_1",
+        "idle"
+      ],
+      "frameInterval": 0.45,
+      "loop": true
+    },
+    "listen": {
+      "frames": [
+        "idle",
+        "extra_headShake_1",
+        "idle"
+      ],
+      "frameInterval": 0.35,
+      "loop": false
+    },
+    "lookAround": {
+      "frames": [
+        "extra_headShake_1",
+        "idle",
+        "extra_headShake_2",
+        "idle"
+      ],
+      "frameInterval": 0.23,
+      "loop": false
+    },
+    "nap": {
+      "frames": [
+        "sleep"
+      ],
+      "frameInterval": 0.8,
+      "loop": true
+    },
+    "jump": {
+      "frames": [
+        "idle",
+        "extra_bounce_1",
+        "extra_bounce_2",
+        "extra_bounce_3",
+        "idle"
+      ],
+      "frameInterval": 0.11,
+      "loop": false
+    },
+    "stretch": {
+      "frames": [
+        "extra_breath_1",
+        "extra_breath_2",
+        "extra_breath_3",
+        "idle"
+      ],
+      "frameInterval": 0.28,
+      "loop": false
+    },
+    "alert": {
+      "frames": [
+        "react",
+        "extra_headShake_1",
+        "idle"
+      ],
+      "frameInterval": 0.18,
+      "loop": false
+    },
+    "surprised": {
+      "frames": [
+        "react",
+        "extra_bounce_1",
+        "idle"
+      ],
+      "frameInterval": 0.15,
+      "loop": false
+    },
+    "happy": {
+      "frames": [
+        "idle",
+        "extra_dance_1",
+        "idle"
+      ],
+      "frameInterval": 0.18,
+      "loop": false
+    },
+    "meditate": {
+      "frames": [
+        "sleep",
+        "idle",
+        "sleep"
+      ],
+      "frameInterval": 0.7,
+      "loop": true
+    },
+    "fastType": {
+      "frames": [
+        "left0",
+        "right0",
+        "left1",
+        "right1",
+        "left2",
+        "right2",
+        "left3",
+        "right3",
+        "left4",
+        "right4"
+      ],
+      "frameInterval": 0.042,
+      "loop": true
+    },
+    "leftType": {
+      "frames": [
+        "left0",
+        "left1",
+        "left2",
+        "left3",
+        "left4"
+      ],
+      "frameInterval": 0.075,
+      "loop": false
+    },
+    "rightType": {
+      "frames": [
+        "right0",
+        "right1",
+        "right2",
+        "right3",
+        "right4"
+      ],
+      "frameInterval": 0.075,
+      "loop": false
+    },
+    "wave": {
+      "frames": [
+        "idle",
+        "left0",
+        "left1",
+        "left0",
+        "idle"
+      ],
+      "frameInterval": 0.15,
+      "loop": false
+    },
+    "pawReach": {
+      "frames": [
+        "idle",
+        "right0",
+        "right1",
+        "right2",
+        "idle"
+      ],
+      "frameInterval": 0.12,
+      "loop": false
+    }
+  },
+  "sounds": {
+    "typing0": "sounds/k0.mp3",
+    "typing1": "sounds/k1.mp3",
+    "typing2": "sounds/k2.mp3",
+    "typing3": "sounds/k3.mp3",
+    "typing4": "sounds/k4.mp3",
+    "typing5": "sounds/k5.mp3",
+    "typing6": "sounds/k6.mp3",
+    "typing7": "sounds/k7.mp3",
+    "typingEnter": "sounds/enter.mp3",
+    "typingSpace0": "sounds/space0.mp3",
+    "typingSpace1": "sounds/space1.mp3",
+    "typingBackspace": "sounds/backspace.mp3",
+    "purr": "sounds/purr.mp3"
+  }
+}

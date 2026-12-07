@@ -5,6 +5,8 @@ import CryptoKit
 struct UsageFetchResult: Sendable {
     let credentialID: String?
     let result: Result<UsageReading, UsageFailure>
+    // All supported model families share one local scan budget.
+    var calendarSpend: [UsageProviderID: UsageCalendarSpend] = [:]
 }
 
 /// Refuse every redirect, including same-origin: a changed endpoint must be reviewed before credentials follow it.
@@ -79,27 +81,20 @@ enum UsageTransport {
         let usageData = try await data(request, provider: provider, session: session)
         guard provider == .codex else { return try UsageParsing.parse(usageData, provider: provider) }
 
-        // Same bearer and account for all three original GETs. Never re-read credentials mid-poll.
-        var profile = request
-        profile.url = URL(string: "https://chatgpt.com/backend-api/wham/profiles/me")!
+        var reading = try UsageParsing.parse(usageData, provider: .codex, codexSettings: codexSettings)
+        // Same bearer and account for quota and unused resets.
         var resets = request
         resets.url = URL(string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")!
         resets.setValue("codex-1", forHTTPHeaderField: "OpenAI-Beta")
-        // As upstream, start unused resets before decoding extras; then request profile statistics.
-        async let resetData = data(resets, provider: .codex, session: session)
-        var reading = try UsageParsing.parse(usageData, provider: provider, codexSettings: codexSettings)
-        do { reading.tokenUsage = try CodexUsage.profileUsage(from: await data(profile, provider: .codex, session: session)) }
+        do { reading.resetCredits = try CodexUsage.resetCredits(from: await data(resets, provider: .codex, session: session)) }
         catch UsageFailure.googleUnavailable { reading.detail = UsageFailure.googleUnavailable.errorDescription }
-        catch {} // Optional endpoint failure must not discard valid quota.
-        do { reading.resetCredits = try CodexUsage.resetCredits(from: await resetData) }
-        catch UsageFailure.googleUnavailable { reading.detail = UsageFailure.googleUnavailable.errorDescription }
-        catch {}
+        catch {} // An optional reset lookup must not discard valid quota.
         reading.plan = reading.plan ?? fallbackPlan?.nonEmptyPlan
         try Task.checkCancellation()
         return reading
     }
 
-    /// Every gate-provider GET gets a fresh anonymous Google check, including optional Codex statistics.
+    /// Every gate-provider GET gets a fresh anonymous Google check, including the optional Codex reset lookup.
     /// GLM and Copilot query their directly reachable endpoints without the pre-flight probe.
     /// DeepSeek never enters this HTTP path. Neither credentials nor a cached success can bypass it.
     private static func checkGoogle(configuration: URLSessionConfiguration) async throws {

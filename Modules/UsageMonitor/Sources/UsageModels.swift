@@ -62,10 +62,10 @@ public struct UsageReading: Identifiable, Codable, Equatable, Sendable {
     public var detail: String?
     public var headlineID: String?
     public var plan: String?
-    public var tokenUsage: CodexTokenUsage?
     public var resetCredits: UsageResetCredits?
     public var codexSettings: UsageCodexSettings?
     public var localSpend: UsageLocalSpend?
+    public var calendarSpend: UsageCalendarSpend?
     public var id: String { provider.rawValue }
     // Named, not positional: a weekly- or Spark-only payload must not replace the session ring.
     public var headline: UsageLimit? {
@@ -80,13 +80,13 @@ public struct UsageReading: Identifiable, Codable, Equatable, Sendable {
     }
     public init(provider: UsageProviderID, status: UsageReadingStatus = .notConnected,
                 limits: [UsageLimit] = [], updatedAt: Date? = nil, detail: String? = nil,
-                headlineID: String? = nil, plan: String? = nil, tokenUsage: CodexTokenUsage? = nil,
+                headlineID: String? = nil, plan: String? = nil,
                 resetCredits: UsageResetCredits? = nil, codexSettings: UsageCodexSettings? = nil,
-                localSpend: UsageLocalSpend? = nil) {
+                localSpend: UsageLocalSpend? = nil, calendarSpend: UsageCalendarSpend? = nil) {
         self.provider = provider; self.status = status; self.limits = limits
         self.updatedAt = updatedAt; self.detail = detail; self.headlineID = headlineID
-        self.plan = plan; self.tokenUsage = tokenUsage; self.resetCredits = resetCredits
-        self.codexSettings = codexSettings; self.localSpend = localSpend
+        self.plan = plan; self.resetCredits = resetCredits
+        self.codexSettings = codexSettings; self.localSpend = localSpend; self.calendarSpend = calendarSpend
     }
 }
 
@@ -128,7 +128,7 @@ public struct UsageBarSettings: Codable, Equatable, Sendable {
         func clamp(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
             value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
         }
-        scale = clamp(scale, 0.6...1.8, 1)
+        scale = clamp(scale, 0.45...1.8, 1)
         opacity = clamp(opacity, 0.3...1, 0.9)
         horizontalPosition = clamp(horizontalPosition, 0...1, 0.5)
         if let screenID, screenID.isEmpty || screenID.count > 64 || UInt32(screenID) == nil {

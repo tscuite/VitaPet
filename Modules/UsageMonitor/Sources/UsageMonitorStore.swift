@@ -17,6 +17,8 @@ public final class UsageMonitorStore: ObservableObject {
     }
     private let fileURL: URL
     private let fetch: @Sendable (UsageProviderID) async throws -> UsageFetchResult
+    private let fetchCalendarSpend: (@Sendable () async throws -> [UsageProviderID: UsageCalendarSpend])?
+    private var calendarSpendTask: Task<Void, Never>?
     private var credentialIDs: [UsageProviderID: String] = [:]
     private var retryAfter: [String: Date] = [:]
     private var running = false
@@ -35,7 +37,9 @@ public final class UsageMonitorStore: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
 
     public convenience init(directory: URL? = nil) {
-        self.init(directory: directory, observesCodexActivity: true, read: { try await UsageTransport.fetch($0) })
+        self.init(directory: directory, observesCodexActivity: true,
+                  readCalendarSpend: { try await PiLocalSpend.shared.fetch(includeDeepSeek: false).calendarSpend },
+                  read: { try await UsageTransport.fetch($0) })
     }
 
     // Test seam never exposed to UI; checks inject data rather than touching a real account.
@@ -49,9 +53,11 @@ public final class UsageMonitorStore: ObservableObject {
     }
 
     init(directory: URL?, observesCodexActivity: Bool = false, pollingNow: @escaping () -> Date = Date.init,
+         readCalendarSpend: (@Sendable () async throws -> [UsageProviderID: UsageCalendarSpend])? = nil,
          read: @escaping @Sendable (UsageProviderID) async throws -> UsageFetchResult) {
         self.pollingNow = pollingNow
         self.observesCodexActivity = observesCodexActivity
+        self.fetchCalendarSpend = readCalendarSpend
         let directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VitaPet", isDirectory: true)
         fileURL = directory.appendingPathComponent("usage-monitor.json")
@@ -96,7 +102,7 @@ public final class UsageMonitorStore: ObservableObject {
         stopPolling()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         wakeObserver = nil
-        let previous = Array(fetchTasks.values)
+        let previous = Array(fetchTasks.values) + [calendarSpendTask].compactMap { $0 }
         cancelReads()
         for task in previous { await task.value }
         // A start while shutdown was awaiting must not erase the new generation.
@@ -137,6 +143,11 @@ public final class UsageMonitorStore: ObservableObject {
             }
             return true
         }
+        // Local costs don't depend on login or quota backoff. Reuse a DeepSeek scan when available.
+        if selected.contains(where: { $0 != .deepseek }),
+           !eligible.contains(.deepseek), fetchTasks[.deepseek]?.isCancelled != false {
+            refreshCalendarSpend()
+        }
         if provider == nil || !eligible.isEmpty { lastAttempt = now }
         guard !eligible.isEmpty else { return }
         isRefreshing = true
@@ -172,6 +183,7 @@ public final class UsageMonitorStore: ObservableObject {
                     }
                     self.setFailure(failure, for: id)
                 }
+                if id == .deepseek, self.fetchCalendarSpend != nil { self.setCalendarSpend(result.calendarSpend) }
                 // CodeNotch holds a single-provider press for 380ms after the result, including errors.
                 // Keep the task registered during feedback so fast repeated clicks cannot stack reads.
                 if provider != nil { try? await Task.sleep(for: .milliseconds(380)) }
@@ -266,8 +278,27 @@ public final class UsageMonitorStore: ObservableObject {
         refresh(.codex)
     }
 
+    private func refreshCalendarSpend() {
+        guard let fetchCalendarSpend, calendarSpendTask == nil else { return }
+        calendarSpendTask = Task { [weak self] in
+            let spend = (try? await fetchCalendarSpend()) ?? [:]
+            guard let self, !Task.isCancelled else { return }
+            self.calendarSpendTask = nil
+            self.setCalendarSpend(spend)
+        }
+    }
+
+    private func setCalendarSpend(_ spend: [UsageProviderID: UsageCalendarSpend]) {
+        var updated = readings
+        for index in updated.indices {
+            updated[index].calendarSpend = spend[updated[index].provider]
+        }
+        if updated != readings { readings = updated }
+    }
+
     private func cancelReads() {
         for task in fetchTasks.values { task.cancel() }
+        calendarSpendTask?.cancel(); calendarSpendTask = nil
         deadlineTask?.cancel(); deadlineTask = nil
         refreshing.removeAll()
         isRefreshing = false
@@ -295,7 +326,11 @@ public final class UsageMonitorStore: ObservableObject {
         }
     }
     private func replace(_ reading: UsageReading) {
-        if let index = readings.firstIndex(where: { $0.provider == reading.provider }) { readings[index] = reading }
+        guard let index = readings.firstIndex(where: { $0.provider == reading.provider }) else { return }
+        var reading = reading
+        // Replacing a quota reading must not erase this machine's independent Pi total.
+        reading.calendarSpend = reading.calendarSpend ?? readings[index].calendarSpend
+        readings[index] = reading
     }
     private func setFailure(_ error: UsageFailure, for provider: UsageProviderID) {
         var reading = readings.first(where: { $0.provider == provider }) ?? UsageReading(provider: provider)

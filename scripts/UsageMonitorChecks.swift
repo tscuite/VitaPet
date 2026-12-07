@@ -73,14 +73,16 @@ private final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         if path.hasPrefix("/backend-api/wham/") {
             check(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-codex", "All Codex GETs keep the same bearer")
             check(request.value(forHTTPHeaderField: "ChatGPT-Account-Id") == "fixture-account", "All Codex GETs keep the same account")
-            if path.hasSuffix("rate-limit-reset-credits") {
+            let isResetLookup = path == "/backend-api/wham/rate-limit-reset-credits"
+            check(isResetLookup || path == "/backend-api/wham/usage", "Only quota and unused resets may be fetched")
+            if isResetLookup {
                 check(request.value(forHTTPHeaderField: "OpenAI-Beta") == "codex-1", "Original reset-credit beta header")
+                if request.value(forHTTPHeaderField: "X-Fixture-Cancel") != nil { return }
             }
-            if path.hasSuffix("profiles/me"), request.value(forHTTPHeaderField: "X-Fixture-Cancel") != nil { return }
-            let failed = !path.hasSuffix("/usage") && request.value(forHTTPHeaderField: "X-Fixture-Auxiliary-Error") != nil
+            let failed = isResetLookup && request.value(forHTTPHeaderField: "X-Fixture-Auxiliary-Error") != nil
             let response = HTTPURLResponse(url: request.url!, statusCode: failed ? 401 : 200, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            let name = path.hasSuffix("/usage") ? "usage" : path.hasSuffix("profiles/me") ? "profile" : "resets"
+            let name = isResetLookup ? "resets" : "usage"
             let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
                 .appendingPathComponent("../Modules/UsageMonitor/Tests/Fixtures")
             client?.urlProtocol(self, didLoad: try! Data(contentsOf: directory.appendingPathComponent("codex-\(name).json")))
@@ -344,7 +346,7 @@ private struct UsageMonitorChecks {
         _ = FixtureProtocol.paths()
         let result = try await UsageTransport.fetch(.codex, home: home, env: [:], configuration: config, codexSettings: UsageCodexSettings())
         guard case .success(let reading) = result.result else { preconditionFailure("Pi Codex uses the production transport with offline responses") }
-        check(reading.status == .ready && FixtureProtocol.paths().count == 3, "Pi Codex drives all three original quota/statistics GETs with the same account")
+        check(reading.status == .ready && FixtureProtocol.paths().count == 2, "Pi Codex drives quota and reset GETs with the same account")
         let after = try Data(contentsOf: authURL)
         check(after == original, "Pi credentials are never rewritten or refreshed")
 
@@ -467,12 +469,13 @@ private struct UsageMonitorChecks {
         let codex = try await UsageTransport.fetch(codexRequest, provider: .codex, configuration: configuration,
             codexSettings: UsageCodexSettings(showExtraLimits: false, resetTimeFormat: .remaining, showUsagePace: true), fallbackPlan: "pro")
         check(codex.headline?.id == "primary" && codex.limits.count == 2, "Original named headline and extra-limit preference")
-        check(codex.plan == "plus" && codex.tokenUsage?.summary?.lifetimeTokens == 123456789, "Official profile statistics and payload plan precedence")
+        check(codex.plan == "plus", "Quota payload plan takes precedence over the login's fallback")
         check(codex.resetCredits?.availableCount == 7 && codex.codexSettings?.showUsagePace == true, "Original unused resets and display preferences")
-        check(Set(FixtureProtocol.paths()) == ["/backend-api/wham/usage", "/backend-api/wham/profiles/me", "/backend-api/wham/rate-limit-reset-credits"], "Exactly the three original endpoint paths")
+        check(FixtureProtocol.paths() == ["/backend-api/wham/usage", "/backend-api/wham/rate-limit-reset-credits"],
+              "No account statistics request remains")
         codexRequest.setValue("true", forHTTPHeaderField: "X-Fixture-Auxiliary-Error")
         let withoutOptional = try await UsageTransport.fetch(codexRequest, provider: .codex, configuration: configuration)
-        check(withoutOptional.status == .ready && withoutOptional.tokenUsage == nil && withoutOptional.resetCredits == nil, "Optional endpoint failures cannot fail good quota or invent statistics")
+        check(withoutOptional.status == .ready && withoutOptional.resetCredits == nil, "If the reset lookup fails, keep valid quota")
         _ = FixtureProtocol.paths()
         codexRequest.setValue(nil, forHTTPHeaderField: "X-Fixture-Auxiliary-Error")
         codexRequest.setValue("true", forHTTPHeaderField: "X-Fixture-Cancel")
@@ -769,12 +772,14 @@ private struct UsageMonitorChecks {
         check(busy.count == 1 && busy[0].state == .busy, "Upstream activity reader drives busy cadence")
         let quiet = CodexActivityMonitor.read(stateStore: dbURL, desktopStore: absent, staleAfter: 8, now: now.addingTimeInterval(10), cache: cache, openRollouts: [])
         check(quiet.isEmpty, "Original eight-second freshness heuristic")
-        let stillOpen = CodexActivityMonitor.read(stateStore: dbURL, desktopStore: absent, staleAfter: 8, now: now.addingTimeInterval(10), cache: cache, openRollouts: [rollout.path])
-        check(stillOpen.first?.state == .busy, "Quiet but open in-flight rollout remains busy")
+        let stillOpen = CodexActivityMonitor.read(stateStore: dbURL, desktopStore: absent, staleAfter: 8, now: now.addingTimeInterval(10), cache: CodexStoreCache(), openRollouts: [rollout.path])
+        check(stillOpen.first?.state == .busy, "Quiet but open in-flight rollout remains busy even on a cold scan")
         let completed = #"{"type":"event_msg","payload":{"type":"task_complete"}}"#
         try Data((completed + "\n").utf8).write(to: rollout)
         let finished = CodexActivityMonitor.read(stateStore: dbURL, desktopStore: absent, staleAfter: 8, now: now, cache: CodexStoreCache(), openRollouts: [])
         check(finished.first?.state == .success, "Original task_complete falling edge")
+        let completedButOpen = CodexActivityMonitor.read(stateStore: dbURL, desktopStore: absent, staleAfter: 8, now: now.addingTimeInterval(10), cache: CodexStoreCache(), openRollouts: [rollout.path])
+        check(completedButOpen.isEmpty, "An old completed rollout isn't busy merely because it remains open")
         let fifo = root.appendingPathComponent("activity-fifo")
         check(mkfifo(fifo.path, 0o600) == 0, "Activity FIFO fixture")
         check(CodexRolloutActivity.state(from: fifo) == nil && SQLiteStore.open(fifo) == nil, "Activity reads cannot block on a FIFO")

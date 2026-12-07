@@ -15,12 +15,6 @@ enum UsagePresentation {
         return text == "—" ? text : text + "%"
     }
 
-    /// DeepSeek spend is a percentage of a fixed US$100 budget; unknown values stay "—".
-    static func budgetPercent(_ amount: Decimal?) -> String {
-        guard let amount, !amount.isNaN, amount >= 0 else { return "—" }
-        return percent(NSDecimalNumber(decimal: amount / 100).doubleValue)
-    }
-
     static func detail(_ value: String) -> String {
         value.replacingOccurrences(of: UsageFailure.googleUnavailable.errorDescription!, with: L10n.tr("usage.google_unavailable"))
             .replacingOccurrences(of: UsageFailure.localUsageUnavailable.errorDescription!, with: L10n.tr("usage.spend.unavailable"))
@@ -34,25 +28,18 @@ enum UsagePresentation {
         L10n.tr("usage.status.\(status.rawValue)")
     }
 
-    /// DeepSeek ledger notes, shared by the popover rows and the notch card.
-    static func spendNotes(_ spend: UsageLocalSpend?) -> [String] {
-        guard let spend else { return [] }
-        var lines = [String(format: L10n.tr("usage.spend.scan"), spend.scannedFiles, spend.discoveredFiles, spend.total.records)]
-        if spend.total.records == 0 {
-            lines.append(L10n.tr(spend.discoveredFiles == 0 ? "usage.spend.no_logs" : "usage.spend.no_records"))
-        } else {
-            lines.append(String(format: L10n.tr("usage.spend.sources"), spend.total.recorded, spend.total.configured,
-                                spend.total.reference, spend.total.unpriced))
-            if spend.total.reference > 0 { lines.append(L10n.tr("usage.spend.reference")) }
+    static func calendarCosts(_ spend: UsageCalendarSpend?, now: Date, calendar: Calendar = .current)
+        -> (today: String?, month: String?) {
+        let dayStart = calendar.startOfDay(for: now)
+        let monthStart = calendar.dateInterval(of: .month, for: now)?.start ?? dayStart
+        let today = spend?.dayStart == dayStart ? spend?.today.usd : nil
+        let month = spend?.monthStart == monthStart ? spend?.monthToDate.usd : nil
+        func text(_ usd: Decimal?) -> String? {
+            guard let usd, !usd.isNaN, usd >= 0 else { return nil }
+            if usd > 0, usd < Decimal(1) / 100 { return "<$0.01" }
+            return String(format: "$%.2f", NSDecimalNumber(decimal: usd).doubleValue)
         }
-        if spend.incomplete { lines.append(L10n.tr("usage.spend.incomplete")) }
-        return lines
-    }
-
-    /// US-dollar amounts for the card's money line; unknown stays "—".
-    static func money(_ amount: Decimal?) -> String {
-        guard let amount, !amount.isNaN, amount >= 0 else { return "—" }
-        return String(format: "$%.2f", NSDecimalNumber(decimal: amount).doubleValue)
+        return (text(today), text(month))
     }
 
     static func symbol(_ provider: UsageProviderID) -> String {

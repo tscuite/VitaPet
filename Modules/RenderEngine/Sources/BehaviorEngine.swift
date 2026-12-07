@@ -1193,6 +1193,7 @@ public final class BehaviorEngine {
         reactHandler()
     }
 
+
     public func idleBehaviorWeights(for mood: String) -> [String: Int] {
         manifest.idleBehaviors[mood] ?? manifest.idleBehaviors["normal"] ?? [:]
     }

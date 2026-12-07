@@ -19,9 +19,17 @@ public struct PermissionGate: Sendable {
     public static func requestPermission(_ permission: SystemPermission) {
         switch permission {
         case .accessibility:
-            let promptKey = "AXTrustedCheckOptionPrompt" as CFString
-            let options = [promptKey: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            guard !checkPermission(.accessibility) else { return }
+            if #available(macOS 27.0, *) {
+                // The system prompt can be suppressed on macOS 27; send users to the grant pane instead.
+                if !openSystemSettingsPane("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
+                    openSystemSettingsPane("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                }
+            } else {
+                let promptKey = "AXTrustedCheckOptionPrompt" as CFString
+                let options = [promptKey: true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(options)
+            }
         case .fullDiskAccess:
             openSystemSettingsPane("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         case .screenRecording:
@@ -47,11 +55,9 @@ public struct PermissionGate: Sendable {
     }
 
     @MainActor
-    private static func openSystemSettingsPane(_ urlString: String) {
-        guard let url = URL(string: urlString) else {
-            return
-        }
-
-        NSWorkspace.shared.open(url)
+    @discardableResult
+    private static func openSystemSettingsPane(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+        return NSWorkspace.shared.open(url)
     }
 }

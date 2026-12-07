@@ -63,17 +63,12 @@ final class KeyboardMonitorTests: XCTestCase {
         let harness = KeyboardMonitorHarness()
         let monitor = harness.makeMonitor()
         let recorder = HotkeyRecorder()
-        let received = expectation(description: "hotkey events published")
-        received.expectedFulfillmentCount = 2
-        received.assertForOverFulfill = false
-
         _ = await eventBus.subscribe { event in
             guard case let .hotkeyPressed(keyCode, modifiers) = event else {
                 return
             }
 
             await recorder.record(keyCode: keyCode, modifiers: modifiers)
-            received.fulfill()
         }
 
         await monitor.start(publishingTo: eventBus)
@@ -83,38 +78,24 @@ final class KeyboardMonitorTests: XCTestCase {
         XCTAssertEqual(registrationCounts.0, 1)
         XCTAssertEqual(registrationCounts.1, 1)
 
-        let globalEvent = try XCTUnwrap(makeKeyDownEvent(keyCode: 9, modifiers: [.command, .shift]))
-        let localEvent = try XCTUnwrap(makeKeyDownEvent(keyCode: 1, modifiers: [.option]))
+        let chatHotkey = try XCTUnwrap(makeKeyDownEvent(keyCode: 9, modifiers: [.command, .shift]))
+        let ordinaryKey = try XCTUnwrap(makeKeyDownEvent(keyCode: 1, modifiers: [.option]))
+        let otherShortcut = try XCTUnwrap(makeKeyDownEvent(keyCode: 1, modifiers: [.command, .shift]))
 
-        harness.globalHandler?(globalEvent)
-        let localResult = harness.localHandler?(localEvent)
+        for event in [ordinaryKey, otherShortcut] {
+            harness.globalHandler?(event)
+            XCTAssertTrue(harness.localHandler?(event) === event)
+        }
+        harness.globalHandler?(chatHotkey)
+        XCTAssertNil(harness.localHandler?(chatHotkey))
 
-        XCTAssertNotNil(localResult)
-        await fulfillment(of: [received], timeout: 1.0)
-
+        await monitor.stop() // Drains all accepted publications, including any unexpected ones.
         let recordedEvents = await recorder.all()
         XCTAssertEqual(recordedEvents.count, 2)
-        XCTAssertTrue(
-            recordedEvents.contains { keyCode, modifiers in
-                keyCode == 9 &&
-                    NSEvent.ModifierFlags(rawValue: UInt(modifiers))
-                    .intersection(.deviceIndependentFlagsMask)
-                    .isSuperset(of: [.command, .shift])
-            }
-        )
-        XCTAssertTrue(
-            recordedEvents.contains { keyCode, modifiers in
-                keyCode == 1 &&
-                    NSEvent.ModifierFlags(rawValue: UInt(modifiers))
-                    .intersection(.deviceIndependentFlagsMask)
-                    .contains(.option)
-            }
-        )
-
-        let consumedResult = harness.localHandler?(globalEvent)
-        XCTAssertNil(consumedResult)
-
-        await monitor.stop()
+        for (keyCode, modifiers) in recordedEvents {
+            XCTAssertEqual(keyCode, 9)
+            XCTAssertEqual(modifiers, UInt32(chatHotkey.modifierFlags.rawValue))
+        }
         let removedCountAfterStop = harness.removedMonitors.count
         XCTAssertEqual(removedCountAfterStop, 2)
 

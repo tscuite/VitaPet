@@ -165,6 +165,64 @@ struct UsageBarPanelChecks {
         print("PASS: hidden hover content stays lazy; visible updates, close/reopen, detach/reattach and dismantle release timeline graphs")
     }
 
+    @MainActor private static func firstAnchor<V: NSView>(in view: NSView, of type: V.Type) -> V? {
+        if let hit = view as? V { return hit }
+        for sub in view.subviews { if let hit = firstAnchor(in: sub, of: V.self) { return hit } }
+        return nil
+    }
+
+    /// Regression: content rebuilds on timeline ticks, so a tracking area installed while
+    /// the cursor is already inside never fires the enter/exit pair. A close scheduled
+    /// under the cursor must keep re-checking and close once the cursor leaves — the old
+    /// one-shot check returned and the tooltip stayed open for good.
+    @MainActor private static func checkHoverCloseReArm() async {
+        for card in [true, false] {
+            let kind = card ? "card" : "popover"
+            let probe = HoverProbe()
+            let host = NSHostingView(rootView: AnyView(HoverProbeFixture(probe: probe, card: card)))
+            let panel = PreviewPanel(contentRect: NSRect(x: 100, y: 450, width: 44, height: 44),
+                                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.becomesKeyOnlyIfNeeded = true
+            panel.isReleasedWhenClosed = false
+            panel.contentView = host
+            panel.orderFrontRegardless()
+            try! await Task.sleep(for: .milliseconds(200))
+            probe.presented = true
+            try! await Task.sleep(for: .milliseconds(250))
+
+            if card {
+                guard let anchor = firstAnchor(in: host, of: UsageHoverCardAnchor.self) else {
+                    preconditionFailure("card anchor missing")
+                }
+                anchor.cursorLocation = { NSPoint(x: anchor.panel.frame.midX, y: anchor.panel.frame.midY) }
+                anchor.scheduleClose()
+                try! await Task.sleep(for: .milliseconds(450))
+                precondition(probe.presented, "Cursor on the card must re-arm the close, not fire it")
+                anchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
+                try! await Task.sleep(for: .milliseconds(450))
+                precondition(!probe.presented, "Card must close once the cursor leaves card and anchor")
+            } else {
+                guard let anchor = firstAnchor(in: host, of: UsageHoverPopoverAnchor.self) else {
+                    preconditionFailure("popover anchor missing")
+                }
+                anchor.cursorLocation = {
+                    let frame = anchor.host.view.window?.frame ?? CGRect.zero
+                    return NSPoint(x: frame.midX, y: frame.midY)
+                }
+                precondition(anchor.host.view.window != nil, "popover must be shown to host a cursor on it")
+                anchor.scheduleClose()
+                try! await Task.sleep(for: .milliseconds(450))
+                precondition(probe.presented, "Cursor on the popover must re-arm the close, not fire it")
+                anchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
+                try! await Task.sleep(for: .milliseconds(450))
+                precondition(!probe.presented, "Popover must close once the cursor leaves popover and anchor")
+            }
+            precondition(probe.lastContent == nil, "Closed \(kind) must release its content")
+            panel.close()
+        }
+        print("PASS: hover close keeps re-checking under the cursor and closes after it leaves — no stuck tooltips")
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
@@ -189,8 +247,8 @@ struct UsageBarPanelChecks {
         var codexFixture = try! UsageParsing.parse(Data(contentsOf: fixtures.appendingPathComponent("codex-usage.json")),
             provider: .codex, now: fixedNow,
             codexSettings: UsageCodexSettings(showExtraLimits: false, resetTimeFormat: .remaining, showUsagePace: true))
-        codexFixture.tokenUsage = try! CodexUsage.profileUsage(from: Data(contentsOf: fixtures.appendingPathComponent("codex-profile.json")))
         codexFixture.resetCredits = try! CodexUsage.resetCredits(from: Data(contentsOf: fixtures.appendingPathComponent("codex-resets.json")))
+        codexFixture.calendarSpend = UsageCalendarSpend(now: fixedNow, today: .init(usd: 9.94), monthToDate: .init(usd: 25.98))
         let codexReading = codexFixture
         precondition(UsageTooltipLayout.cardBodyFont.pointSize >= 12 && UsageTooltipLayout.titleFontSize >= 15,
                      "Codex detail text must use readable native-point sizes, independent of strip scale")
@@ -249,6 +307,12 @@ struct UsageBarPanelChecks {
         func trackingViews(_ view: NSView) -> [NSView] {
             ([view].filter { String(describing: type(of: $0)).contains("UsageHoverTrackingView") }) + view.subviews.flatMap(trackingViews)
         }
+        /// Cursor provider pinned to an anchor's screen rect, for synthetic hover events.
+        func onAnchorCursor(_ anchor: NSView) -> () -> NSPoint {
+            let rect = anchor.window?.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+                ?? CGRect(x: -4000, y: -4000, width: 1, height: 1)
+            return { NSPoint(x: rect.midX, y: rect.midY) }
+        }
         func click(_ anchor: NSView, in window: NSWindow) {
             let point = anchor.convert(NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: nil)
             func event(_ type: NSEvent.EventType) -> NSEvent {
@@ -261,6 +325,7 @@ struct UsageBarPanelChecks {
         }
         Task { @MainActor in
             await checkHoverLifetime()
+            await checkHoverCloseReArm()
             try! await Task.sleep(for: .milliseconds(300))
             capture("strip-off", host)
             store.updateSettings { $0.monitoringEnabled = true }
@@ -327,16 +392,22 @@ struct UsageBarPanelChecks {
             print("PASS: native inactive-panel mouse-down/up triggers one-source refresh, visible finite feedback and rapid-click deduplication")
             let before = app.windows.filter(\.isVisible).count
             let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+            guard let cellAnchor = hoverAnchors[0] as? UsageHoverCardAnchor else { preconditionFailure("card anchor missing") }
+            // A stale enter with the cursor far away must not open the card (spurious-open regression).
+            cellAnchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
+            hoverAnchors[0].mouseEntered(with: event)
+            try! await Task.sleep(for: .milliseconds(300))
+            precondition(app.windows.filter(\.isVisible).count == before, "Stale enter with the cursor away must not open the card")
+            cellAnchor.cursorLocation = onAnchorCursor(cellAnchor)
             hoverAnchors[0].mouseEntered(with: event)
             try! await Task.sleep(for: .milliseconds(400))
             let after = app.windows.filter(\.isVisible).count
             precondition(after > before, "Native hover must create a visible popover: before=\(before), after=\(after), active=\(app.isActive)")
             precondition(!app.isActive, "Hover must not activate the app")
-            print("PASS: activeAlways anchors and hover-triggered visible popover on an inactive nonactivating panel")
+            print("PASS: activeAlways anchors, stale-enter guard and hover-triggered visible popover on an inactive nonactivating panel")
             if let popover = app.windows.first(where: { $0 !== panel && $0.isVisible }), let content = popover.contentView {
                 capture("hover-detail", content)
                 precondition(abs(content.bounds.width - UsageTooltipLayout.cardWidth) < 1, "Readable fixed-width Codex card, independent of the strip scale")
-                precondition(content.bounds.height > 300, "Account statistics must not be replaced by a fixed-height summary")
                 let detailTracking = trackingViews(content)
                 precondition(detailTracking.count == 1, "Popover buttons need native inactive-window tracking")
                 hoverAnchors[0].mouseExited(with: event)
@@ -344,9 +415,10 @@ struct UsageBarPanelChecks {
                 try! await Task.sleep(for: .milliseconds(350))
                 precondition(popover.isVisible, "Crossing to popover buttons must cancel delayed close")
                 detailTracking[0].mouseExited(with: event)
+                cellAnchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
             }
             try! await Task.sleep(for: .milliseconds(400))
-            // Render the same response with a fixed clock so all original fields/chart are visible.
+            // Fix the clock so reset expiry and local cost rows are deterministic.
             let cardHost = NSHostingView(rootView: AnyView(EmptyView()))
             let cardPanel = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             cardPanel.isOpaque = false; cardPanel.backgroundColor = .clear; cardPanel.isReleasedWhenClosed = false
@@ -369,7 +441,8 @@ struct UsageBarPanelChecks {
             }
             L10n.locale = "en"
             var extras = try! UsageParsing.parse(Data(contentsOf: fixtures.appendingPathComponent("codex-usage.json")), provider: .codex, now: fixedNow)
-            extras.tokenUsage = codexReading.tokenUsage; extras.resetCredits = codexReading.resetCredits
+            extras.resetCredits = codexReading.resetCredits
+            extras.calendarSpend = codexReading.calendarSpend
             cardHost.rootView = AnyView(UsageCodexTooltip(reading: extras, now: fixedNow, direction: .up, tailOffset: 40)
                 .environment(\.usageTooltipSurfaceStyle, .solid)
                 .environment(\.usageReduceTransparency, true))
@@ -382,10 +455,11 @@ struct UsageBarPanelChecks {
             cardHost.rootView = AnyView(empty.environment(\.usageTooltipSurfaceStyle, .solid))
             cardPanel.setContentSize(cardHost.fittingSize)
             capture("codex-not-connected", cardHost)
-            print("PASS: original Codex quota/used-left/pace, plan, reset-credit and token-stat/chart card; bilingual themes, grouped extras, top/bottom tail and empty state")
+            print("PASS: Codex quota, unused resets and day/month cost card; bilingual themes, grouped extras, top/bottom tail and empty state")
             // GLM rides the same notch shell: plan subtitle, session/weekly/MCP rows, bilingual window names.
             let glmJSON = #"{"code":200,"success":true,"data":{"level":"pro","limits":[{"type":"CREDIT_LIMIT","unit":3,"number":5,"percentage":16,"nextResetTime":1780009000000},{"type":"CREDIT_LIMIT","unit":6,"number":1,"percentage":3,"nextResetTime":1780268400000},{"type":"TIME_LIMIT","percentage":4}]}}"#
-            let glmReading = try! UsageParsing.parse(Data(glmJSON.utf8), provider: .glm, now: fixedNow)
+            var glmReading = try! UsageParsing.parse(Data(glmJSON.utf8), provider: .glm, now: fixedNow)
+            glmReading.calendarSpend = UsageCalendarSpend(now: fixedNow, today: .init(usd: 4.56), monthToDate: .init(usd: 123.45))
             precondition(glmReading.limits.map(\.id) == ["session", "weekly", "mcp"] && glmReading.plan == "pro", "GLM reading fixture")
             for locale in ["en", "zh-Hans"] {
                 L10n.locale = locale
@@ -403,39 +477,43 @@ struct UsageBarPanelChecks {
             cardHost.rootView = AnyView(glmEmpty.environment(\.usageTooltipSurfaceStyle, .solid))
             cardPanel.setContentSize(cardHost.fittingSize)
             capture("glm-not-connected", cardHost)
-            print("PASS: GLM card reuses the original notch shell with plan subtitle, session/weekly/MCP rows and bilingual window names")
+            print("PASS: GLM card keeps original quotas and displays day/month costs in both languages")
             // Claude and Ollama ride the same shell now, with upstream's window wording.
             let claudeReading = try! UsageParsing.parse(Data(#"{"five_hour":{"utilization":35,"resets_at":"2026-05-30T18:00:00.000Z"},"seven_day":{"utilization":62,"resets_at":"2026-06-01T00:00:00.000Z"},"seven_day_sonnet":{"utilization":40}}"#.utf8), provider: .claude, now: fixedNow)
             let ollamaReading = try! UsageParsing.parse(Data(#"{"limits":{"monthly":{"usage":0.152},"session":{"usage":0.05},"weekly":{"usage":0.4}}}"#.utf8), provider: .ollama, now: fixedNow)
             precondition(claudeReading.headline?.id.hasPrefix("session") == true && ollamaReading.limits.count == 3, "claude/ollama reading fixtures")
-            for (name, reading) in [("claude", claudeReading), ("ollama", ollamaReading)] {
+            let spendCardReading = UsageReading(provider: .deepseek, status: .ready, updatedAt: fixedNow, localSpend: spendFixture)
+            let noCost = UsageCalendarSpend(now: fixedNow, today: .init(records: 1, unpriced: 1),
+                monthToDate: .init(records: 1, unpriced: 1))
+            let costs = UsageCalendarSpend(now: fixedNow, today: .init(usd: 7.89), monthToDate: .init(usd: 123.45))
+            for fixture in [claudeReading, ollamaReading, copilotReading, spendCardReading] {
+                let name = fixture.provider.rawValue
                 for locale in ["en", "zh-Hans"] {
                     L10n.locale = locale
+                    cardPanel.appearance = NSAppearance(named: .darkAqua)
+                    var reading = fixture
+                    reading.calendarSpend = noCost
+                    cardHost.rootView = AnyView(UsageCodexTooltip(reading: reading, now: fixedNow)
+                        .environment(\.usageTooltipSurfaceStyle, .glass).id(name + locale + "-unpriced"))
+                    let unpricedSize = cardHost.fittingSize
+                    cardPanel.setContentSize(unpricedSize)
+                    try! await Task.sleep(for: .milliseconds(120))
+                    capture("\(name)-no-priced-cost-\(locale)", cardHost)
+
+                    reading.calendarSpend = costs
                     cardHost.rootView = AnyView(UsageCodexTooltip(reading: reading, now: fixedNow)
                         .environment(\.usageTooltipSurfaceStyle, .glass).id(name + locale))
-                    cardPanel.appearance = NSAppearance(named: .darkAqua)
-                    cardPanel.setContentSize(cardHost.fittingSize)
+                    let pricedSize = cardHost.fittingSize
+                    cardPanel.setContentSize(pricedSize)
                     try! await Task.sleep(for: .milliseconds(120))
-                    precondition(abs(cardHost.bounds.width - UsageTooltipLayout.cardWidth) < 1, "\(name) card keeps the original card width")
+                    precondition(abs(cardHost.bounds.width - UsageTooltipLayout.cardWidth) < 1, "\(name) keeps the original card width")
+                    precondition(pricedSize.height - unpricedSize.height > 2 * UsageTooltipLayout.cardBodyLineHeight,
+                                 "\(name) adds a cost section only for priced records")
                     capture("\(name)-card-\(locale)", cardHost)
                 }
             }
             L10n.locale = "en"
-            print("PASS: Claude and Ollama cards reuse the original notch shell with localized window names")
-            // DeepSeek's local ledger rides the same shell: three budget rows plus the money line and notes.
-            let spendCardReading = UsageReading(provider: .deepseek, status: .ready, updatedAt: fixedNow, localSpend: spendFixture)
-            for locale in ["en", "zh-Hans"] {
-                L10n.locale = locale
-                cardHost.rootView = AnyView(UsageCodexTooltip(reading: spendCardReading, now: fixedNow)
-                    .environment(\.usageTooltipSurfaceStyle, .glass).id(locale))
-                cardPanel.appearance = NSAppearance(named: .darkAqua)
-                cardPanel.setContentSize(cardHost.fittingSize)
-                try! await Task.sleep(for: .milliseconds(120))
-                precondition(abs(cardHost.bounds.width - UsageTooltipLayout.cardWidth) < 1, "DeepSeek card keeps the original card width")
-                capture("deepseek-card-\(locale)", cardHost)
-            }
-            L10n.locale = "en"
-            print("PASS: DeepSeek card reuses the original notch shell with budget rows, money line and ledger notes")
+            print("PASS: Claude, Ollama, Copilot and DeepSeek cards show known costs and omit the section for unpriced logs")
             let copilotCases: [(String, String, Double?)] = [
                 ("metered", #"{"quota_snapshots":{"premium_interactions":{"entitlement":300,"percent_remaining":20}}}"#, 0.8),
                 ("chat-fallback", #"{"quota_snapshots":{"premium_interactions":{"unlimited":true},"chat":{"percent_remaining":20}}}"#, 0.8),
@@ -474,7 +552,9 @@ struct UsageBarPanelChecks {
                     precondition((expected ?? 0) >= 0.7 ? progressPixels > 30 : progressPixels == 0,
                                  "Parsed Copilot quota must draw a real orange arc only for known high usage: \(name), pixels=\(progressPixels)")
                     let anchor = anchors(cardHost).first!
+                    guard let copilotAnchor = anchor as? UsageHoverCardAnchor else { preconditionFailure("card anchor missing") }
                     let visibleBefore = Set(app.windows.filter(\.isVisible).map(\.windowNumber))
+                    copilotAnchor.cursorLocation = onAnchorCursor(copilotAnchor)
                     anchor.mouseEntered(with: event)
                     try! await Task.sleep(for: .milliseconds(300))
                     let detailWindow = app.windows.first { $0.isVisible && !visibleBefore.contains($0.windowNumber) }
@@ -482,38 +562,20 @@ struct UsageBarPanelChecks {
                                  "Copilot diagnostic detail: \(name)/\(locale), visible=\(detailWindow != nil), active=\(app.isActive), preexisting=\(visibleBefore.count)")
                     capture("copilot-\(locale)-\(name)-detail", detailWindow!.contentView!)
                     anchor.mouseExited(with: event)
+                    copilotAnchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
                     try! await Task.sleep(for: .milliseconds(350))
                 }
                 await copilotStore.stop()
             }
             print("PASS: real Copilot parser→store→native ring pixels and hover, metered fallback/zero/full/unlimited/token-billed states, bilingual light/dark fixtures")
-            var partialSpend = spendFixture
-            partialSpend.incomplete = true; partialSpend.total.unpriced = 2; partialSpend.total.records += 2
-            partialSpend.scannedFiles = 95
-            let unpricedSpend = UsageLocalSpend(today: .init(records: 2, unpriced: 2), total: .init(records: 2, unpriced: 2),
-                scannedFiles: 202, discoveredFiles: 202)
-            let noMatchSpend = UsageLocalSpend(scannedFiles: 202, discoveredFiles: 202)
-            for locale in ["en", "zh-Hans"] {
-                L10n.locale = locale
-                for (name, spend) in [("priced", spendFixture), ("unknown", UsageLocalSpend()), ("partial", partialSpend),
-                                      ("unpriced", unpricedSpend), ("no-match", noMatchSpend)] {
-                    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-                        cardPanel.appearance = NSAppearance(named: appearance)
-                        cardHost.rootView = AnyView(UsageLocalSpendDetail(spend: spend).padding(16).frame(width: 320)
-                            .background(Color(nsColor: .windowBackgroundColor)).id(locale + name))
-                        cardPanel.setContentSize(cardHost.fittingSize)
-                        try! await Task.sleep(for: .milliseconds(120))
-                        precondition(abs(cardHost.bounds.width - 320) < 1)
-                        capture("deepseek-\(locale)-\(name)-\(appearance.rawValue)", cardHost)
-                    }
-                }
-            }
             for locale in ["en", "zh-Hans"] {
                 L10n.locale = locale
                 for cached in [false, true] {
                     var blocked = cached ? codexReading : UsageReading(provider: .codex)
                     blocked.status = cached ? .stale : .failed
                     blocked.detail = UsageFailure.googleUnavailable.errorDescription
+                    blocked.calendarSpend = codexReading.calendarSpend
+                    blocked.calendarSpend?.incomplete = !cached
                     cardHost.rootView = AnyView(UsageCodexTooltip(reading: blocked, now: fixedNow).environment(\.usageTooltipSurfaceStyle, .solid))
                     cardPanel.setContentSize(cardHost.fittingSize)
                     try! await Task.sleep(for: .milliseconds(120))
@@ -531,15 +593,18 @@ struct UsageBarPanelChecks {
             let localAfter = await reads.snapshot()
             precondition(localAfter[.deepseek] == localBefore[.deepseek, default: 0] + 1
                 && localAfter.filter { $0.key != .deepseek } == localBefore.filter { $0.key != .deepseek })
+            guard let spendAnchor = hoverAnchors[deepseekIndex] as? UsageHoverCardAnchor else { preconditionFailure("card anchor missing") }
+            spendAnchor.cursorLocation = onAnchorCursor(spendAnchor)
             hoverAnchors[deepseekIndex].mouseEntered(with: event)
             try! await Task.sleep(for: .milliseconds(300))
             if let detail = app.windows.first(where: { $0 !== panel && $0.isVisible })?.contentView {
                 capture("deepseek-native-hover", detail)
             } else { preconditionFailure("DeepSeek native hover must open its monetary detail") }
             hoverAnchors[deepseekIndex].mouseExited(with: event)
+            spendAnchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
             try! await Task.sleep(for: .milliseconds(400))
             precondition(!app.isActive)
-            print("PASS: local spend today/last 7/30 days, unknown/partial totals, bilingual themes, native hover and isolated local refresh")
+            print("PASS: DeepSeek day/week budget card, native hover and isolated local refresh")
             let orbTracking = trackingViews(host)
             precondition(orbTracking.count == 1, "Settings arc must have its own native hover target")
             orbTracking[0].updateTrackingAreas()
@@ -646,6 +711,37 @@ struct UsageBarPanelChecks {
             try! await Task.sleep(for: .milliseconds(1000))
             let shellAfter = await reads.snapshot()
             precondition(shellAfter[.codex] == shellBefore[.codex, default: 0] + 1 && shellAfter[.glm] == shellBefore[.glm])
+
+            let shellAnchor = anchors(shellHost)[0] as! UsageHoverCardAnchor
+            let shellEnter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: shellPanel.windowNumber, context: nil, eventNumber: 0,
+                trackingNumber: 0, userData: nil)!
+            shellAnchor.cursorLocation = onAnchorCursor(shellAnchor)
+            shellAnchor.mouseEntered(with: shellEnter)
+            try! await Task.sleep(for: .milliseconds(150))
+            precondition(shellAnchor.panel.isVisible)
+            shell.setInputGuarded(true)
+            try! await Task.sleep(for: .milliseconds(200))
+            let shellCenter = NSPoint(x: shellPanel.frame.midX, y: shellPanel.frame.midY)
+            shell.updatePointerRouting(at: shellCenter)
+            precondition(!shellAnchor.panel.isVisible && anchors(shellHost).isEmpty
+                         && shellPanel.isVisible && shellPanel.ignoresMouseEvents && store.settings.monitoringEnabled,
+                         "Guarding must close the open card and remove hover targets, not hide the strip or stop monitoring")
+            shell.setInputGuarded(false)
+            try! await Task.sleep(for: .milliseconds(200))
+            shell.updatePointerRouting(at: shellCenter)
+            let resumedAnchor = anchors(shellHost)[0] as! UsageHoverCardAnchor
+            precondition(!resumedAnchor.panel.isVisible && !shellPanel.ignoresMouseEvents)
+            resumedAnchor.cursorLocation = onAnchorCursor(resumedAnchor)
+            resumedAnchor.mouseEntered(with: shellEnter)
+            try! await Task.sleep(for: .milliseconds(150))
+            precondition(resumedAnchor.panel.isVisible, "Fresh hover must reopen details after unlocking")
+            resumedAnchor.cursorLocation = { NSPoint(x: -4000, y: -4000) }
+            resumedAnchor.mouseExited(with: shellEnter)
+            try! await Task.sleep(for: .milliseconds(300))
+            precondition(!resumedAnchor.panel.isVisible)
+            print("PASS: guarded usage strip stays visible, closes hover cards and resumes hover after unlock")
+
             store.updateSettings { $0.monitoringEnabled = false }
             try! await Task.sleep(for: .milliseconds(100))
             click(anchors(shellHost)[0], in: shellPanel)

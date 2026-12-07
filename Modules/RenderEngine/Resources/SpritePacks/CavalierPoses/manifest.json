@@ -1,0 +1,501 @@
+{
+  "name": "查理王",
+  "version": "1.0.2",
+  "pixelArt": false,
+  "states": {
+    "alert": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "angry": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "beg": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "blink": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "blush": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "bounce": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "celebrate": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "chat": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "cheer": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "coffee": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "confused": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "crawl": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "crouch": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "dance": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "drag": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "dream": {
+      "frames": [
+        "sleep"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "drink": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "eat": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "follow": {
+      "frames": [
+        "walk"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "gift": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "groom": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "guard": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "headShake": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "hidePeek": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "idle": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "jump": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "land": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "listen": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "lookAround": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "love": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "meditate": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "melt": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "nap": {
+      "frames": [
+        "sleep"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "nod": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "nuzzle": {
+      "frames": [
+        "wag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "pawReach": {
+      "frames": [
+        "wag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "pawTap": {
+      "frames": [
+        "wag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "peek": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "phone": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "pickup": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "play": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "pounce": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "react": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "read": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "roll": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "run": {
+      "frames": [
+        "walk",
+        "idle"
+      ],
+      "frameInterval": 0.1,
+      "loop": true
+    },
+    "sad": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "scared": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "scratch": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "shy": {
+      "frames": [
+        "shy"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "sit": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "sleep": {
+      "frames": [
+        "sleep"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "slide": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "snack": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "sneeze": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "sniff": {
+      "frames": [
+        "wag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "somersault": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "sparkle": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "spin": {
+      "frames": [
+        "jump"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "stargaze": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "stretch": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "surprised": {
+      "frames": [
+        "surprised"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "tailWag": {
+      "frames": [
+        "wag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "think": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "trip": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "type": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        "walk",
+        "idle",
+        "walk",
+        "idle"
+      ],
+      "frameInterval": 0.14,
+      "loop": true
+    },
+    "wave": {
+      "frames": [
+        "wait"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    },
+    "write": {
+      "frames": [
+        "idle"
+      ],
+      "frameInterval": 0.2,
+      "loop": true
+    },
+    "yawn": {
+      "frames": [
+        "drag"
+      ],
+      "frameInterval": 0.2,
+      "loop": false
+    }
+  }
+}

@@ -58,6 +58,8 @@ final class SettingsSearchMatcherTests: XCTestCase {
             ("服务地址", [.remoteMemory]),
             ("分类", [.desktopAwareness]),
             ("间隔", [.desktopAwareness, .weatherAwareness]),
+            ("3D 外观", [.petManagement]),
+            ("Ragdoll", [.petManagement]),
             ("在 Finder 中显示", [.plugins]),
         ]
 

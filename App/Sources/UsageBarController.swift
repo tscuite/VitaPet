@@ -14,6 +14,7 @@ final class UsageBarController: NSObject, NSWindowDelegate {
     private var observations = Set<AnyCancellable>()
     private var mouseMonitors: [Any] = []
     private var started = false
+    private var inputGuarded = false
 
     var isVisible: Bool { store.settings.monitoringEnabled }
 
@@ -60,6 +61,12 @@ final class UsageBarController: NSObject, NSWindowDelegate {
         settingsWindow?.orderOut(nil)
         settingsWindow?.contentView = nil
         await store.stop()
+    }
+
+    func setInputGuarded(_ guarded: Bool) {
+        guard inputGuarded != guarded else { return }
+        inputGuarded = guarded
+        updatePanel()
     }
 
     func toggleVisibility() {
@@ -111,7 +118,8 @@ final class UsageBarController: NSObject, NSWindowDelegate {
         AnyView(UsageBarView(store: store, onOpenSettings: { [weak self] in self?.showSettings() })
             .fixedSize()
             .scaleEffect(fit)
-            .frame(width: size?.width, height: size?.height))
+            .frame(width: size?.width, height: size?.height)
+            .disabled(inputGuarded))
     }
 
     private func updatePanel() {
@@ -176,7 +184,7 @@ final class UsageBarController: NSObject, NSWindowDelegate {
     func updatePointerRouting(at location: NSPoint = NSEvent.mouseLocation) {
         guard started, let panel, panel.isVisible, let hostingView else { return }
         let point = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
-        let ignores = !hostingView.containsChrome(point)
+        let ignores = inputGuarded || !hostingView.containsChrome(point)
         if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
     }
 

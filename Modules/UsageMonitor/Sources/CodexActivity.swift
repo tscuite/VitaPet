@@ -275,10 +275,11 @@ final class CodexActivityMonitor {
                   let modified = (try? FileManager.default
                       .attributesOfItem(atPath: rollout.path))?[.modificationDate] as? Date
             else { continue }
-            let activity = cache.rolloutState(of: rollout, keeping: rollouts)
             let isRecent = now.timeIntervalSince(modified) <= staleAfter
-            guard isRecent || (openRollouts.contains(rollout.path) && activity == .busy)
-            else { continue }
+            let isOpen = openRollouts.contains(rollout.path)
+            guard isRecent || isOpen else { continue }
+            let activity = cache.rolloutState(of: rollout, keeping: rollouts)
+            guard isRecent || activity == .busy else { continue }
             let root = root(of: thread)
             // A helper whose conversation cannot be found is not drawn at all.
             // Drawing it as a conversation of its own is the one wrong answer:
@@ -288,7 +289,7 @@ final class CodexActivityMonitor {
             roots[root.key] = root
             members[root.key, default: []].formUnion([thread.id, root.id].filter { !$0.isEmpty })
             if activity == .busy || thread.key != root.key { busyRoots.insert(root.key) }
-            if openRollouts.contains(rollout.path), activity == .busy {
+            if isOpen, activity == .busy {
                 openRoots.insert(root.key)
             }
             if newest[root.key].map({ $0 < modified }) ?? true { newest[root.key] = modified }
@@ -383,14 +384,7 @@ enum CodexOpenRollouts {
         if let suppliedPIDs {
             pids = suppliedPIDs
         } else {
-            var count = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
-            guard count > 0 else { return [] }
-            var listed = [pid_t](repeating: 0,
-                                 count: Int(count) / MemoryLayout<pid_t>.stride + 16)
-            count = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &listed,
-                                  Int32(listed.count * MemoryLayout<pid_t>.stride))
-            guard count > 0 else { return [] }
-            pids = listed.prefix(Int(count) / MemoryLayout<pid_t>.stride).filter(isCodex)
+            pids = codexProcessIDs()
         }
 
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
@@ -431,16 +425,38 @@ enum CodexOpenRollouts {
         return found
     }
 
-    private static func isCodex(_ pid: pid_t) -> Bool {
-        var info = proc_bsdinfo()
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info,
-                           Int32(MemoryLayout<proc_bsdinfo>.size))
-                == Int32(MemoryLayout<proc_bsdinfo>.size)
-        else { return false }
-        return withUnsafePointer(to: &info.pbi_comm) {
-            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
-                String(cString: $0) == "codex"
+    /// One sysctl(KERN_PROC_ALL) sweep replaces proc_listpids plus a PROC_PIDTBSDINFO
+    /// call per process — the old discovery cost one syscall per running process every
+    /// 2 s tick just to learn whether codex runs at all.
+    static func codexProcessIDs() -> [pid_t] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 0 else { return [] }
+        var found: [pid_t] = []
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var offset = 0
+        while offset + stride <= size {
+            let info = buffer.withUnsafeBytes { raw in
+                raw.loadUnaligned(fromByteOffset: offset, as: kinfo_proc.self)
             }
+            if info.kp_proc.p_pid > 0, isCommCodex(info.kp_proc.p_comm) {
+                found.append(info.kp_proc.p_pid)
+            }
+            offset += stride
+        }
+        return found
+    }
+
+    /// Exact p_comm match against "codex", byte-for-byte without building a String.
+    private static func isCommCodex<T>(_ comm: T) -> Bool {
+        let name: [UInt8] = Array("codex".utf8)
+        guard MemoryLayout.size(ofValue: comm) >= name.count + 1 else { return false }
+        return withUnsafeBytes(of: comm) { raw in
+            guard raw[name.count] == 0 else { return false }  // exact name, not "codex-cli"
+            for (index, byte) in name.enumerated() where raw[index] != byte { return false }
+            return true
         }
     }
 }

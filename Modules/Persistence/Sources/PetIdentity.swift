@@ -17,12 +17,27 @@ public struct PetIdentity: Codable, Sendable, Identifiable, Equatable {
     public var customLanguage: [String: [String]]?
     public var soundEnabled: Bool?
     public var soundVolume: Float?
+    /// Coat of the live 3D cat (one of PetScene.siameseSkinIDs); nil while the pack is not 3D.
+    public var siameseSkin: String?
+    /// nil = never toggled, which shows the pet. Only an explicit false hides it across launches.
+    public var visible: Bool?
+    /// KuroCat's desk knobs, per pet: "full"/"compact", the board facing the cat, headset, collar.
+    public var keyboardLayout: String?
+    public var keyboardFacing: String?
+    public var headset: Bool?
+    public var collar: String?
 
     private enum CodingKeys: String, CodingKey {
         case id
         case name
         case spritePack
         case size
+        case siameseSkin
+        case visible
+        case keyboardLayout
+        case keyboardFacing
+        case headset
+        case collar
         case gender
         case age
         case personality
@@ -46,12 +61,16 @@ public struct PetIdentity: Codable, Sendable, Identifiable, Equatable {
         hobbies: String = "",
         positionX: Double,
         positionY: Double,
-        happiness: Int = 50
+        happiness: Int = 50,
+        siameseSkin: String? = nil,
+        visible: Bool? = nil
     ) {
         self.id = id
         self.name = name
         self.spritePack = spritePack
         self.size = size
+        self.siameseSkin = siameseSkin
+        self.visible = visible
         self.gender = gender
         self.age = age
         self.personality = personality
@@ -77,6 +96,12 @@ public struct PetIdentity: Codable, Sendable, Identifiable, Equatable {
         customLanguage = try container.decodeIfPresent([String: [String]].self, forKey: .customLanguage)
         soundEnabled = try container.decodeIfPresent(Bool.self, forKey: .soundEnabled)
         soundVolume = try container.decodeIfPresent(Float.self, forKey: .soundVolume)
+        siameseSkin = try container.decodeIfPresent(String.self, forKey: .siameseSkin)
+        visible = try container.decodeIfPresent(Bool.self, forKey: .visible)
+        keyboardLayout = try container.decodeIfPresent(String.self, forKey: .keyboardLayout)
+        keyboardFacing = try container.decodeIfPresent(String.self, forKey: .keyboardFacing)
+        headset = try container.decodeIfPresent(Bool.self, forKey: .headset)
+        collar = try container.decodeIfPresent(String.self, forKey: .collar)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -95,6 +120,12 @@ public struct PetIdentity: Codable, Sendable, Identifiable, Equatable {
         try container.encodeIfPresent(customLanguage, forKey: .customLanguage)
         try container.encodeIfPresent(soundEnabled, forKey: .soundEnabled)
         try container.encodeIfPresent(soundVolume, forKey: .soundVolume)
+        try container.encodeIfPresent(siameseSkin, forKey: .siameseSkin)
+        try container.encodeIfPresent(visible, forKey: .visible)
+        try container.encodeIfPresent(keyboardLayout, forKey: .keyboardLayout)
+        try container.encodeIfPresent(keyboardFacing, forKey: .keyboardFacing)
+        try container.encodeIfPresent(headset, forKey: .headset)
+        try container.encodeIfPresent(collar, forKey: .collar)
     }
 
     public static func defaultPet() -> PetIdentity {

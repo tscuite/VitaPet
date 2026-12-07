@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ChatUI
 import Localization
 import ObjectiveC
@@ -21,10 +22,14 @@ public final class PetWindowController: NSWindowController {
     private var currentMoodLevelValue: PetMood.MoodLevel
     private var currentHappinessValue: Int
     private var dragStartMouseLocation: CGPoint?
+    private var clickStartLocation: CGPoint?
+    private var spaceSoundFlip = false
     private var dragStartWindowOrigin: CGPoint?
     private var hasDragged = false
     private var recentDragPositions: [(point: NSPoint, time: TimeInterval)] = []
     private var bubbleWindow: NSWindow?
+    /// Snapshot of the desk, kept in place while the cat walks off without it.
+    private var parkedDeskWindow: NSWindow?
     private var bubbleDismissWorkItem: DispatchWorkItem?
     private var bubblePresentationGeneration: UInt = 0
     private var singleClickWorkItem: DispatchWorkItem?
@@ -57,6 +62,7 @@ public final class PetWindowController: NSWindowController {
     /// the full chat window.
     var onQuickChatRequested: ((UUID) -> Void)?
     var onCareRequested: ((CareAction) -> Void)?
+    var onAppearanceChanged: (() -> Void)?
     private var bubbleTexts: [String] {
         loadBubbleTexts(key: "bubbleTexts")
     }
@@ -122,6 +128,55 @@ public final class PetWindowController: NSWindowController {
     func clearDesktopBehavior() {
         desktopBehaviorActive = false
         applyAnimation(.idle)
+    }
+
+    private var acceptsCompanionInput: Bool {
+        guard wantsPetVisible, window?.occlusionState.contains(.visible) == true,
+              dragStartMouseLocation == nil, !isThinking, canBeInterrupted,
+              Date() >= animationLockUntil else { return false }
+
+        switch animationStateSnapshot {
+        case .sleep, .nap, .dream, .drag, .walk, .run, .follow:
+            return false
+        default:
+            return true
+        }
+    }
+
+    func reactToTyping(keyCode: UInt16) {
+        guard acceptsCompanionInput else { return }
+        petScene.reactToTyping(keyCode: keyCode, restoring: animationStateSnapshot)
+    }
+
+    func reactToTypingRelease(keyCode: UInt16) {
+        petScene.releaseTyping(keyCode: keyCode)
+    }
+
+    func reactToSecureInput(_ active: Bool) {
+        petScene.setSecureInputCoveringEyes(active)
+    }
+
+    /// KuroCat maps the key to one of several click samples; space alternates two, enter and
+    /// backspace keep their own. Packs without these sounds stay silent.
+    func playCompanionTypingSound(keyCode: UInt16) {
+        let state: String
+        switch Int(keyCode) {
+        case kVK_Return: state = "typingEnter"
+        case kVK_Delete: state = "typingBackspace"
+        case kVK_Space:
+            spaceSoundFlip.toggle()
+            state = spaceSoundFlip ? "typingSpace0" : "typingSpace1"
+        default:
+            state = "typing" + String(Int(keyCode) % 8)
+        }
+        soundManager?.playCompanionSound(for: state)
+    }
+
+    var hasVisibleMouseCompanion: Bool { wantsPetVisible && petScene.supportsPointerCompanion }
+
+    func reactToPointer(at position: CGPoint, action: PointerCompanionAction) {
+        guard hasVisibleMouseCompanion, acceptsCompanionInput else { return }
+        petScene.reactToPointer(at: position, action: action)
     }
 
     /// Hands all window-position ownership to a mini-game before it starts
@@ -279,7 +334,7 @@ public final class PetWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        let scene = PetScene(size: petSize, manifest: manifest)
+        let scene = PetScene(size: petSize, manifest: manifest, usesLiveModel: true)
         let stateMachine = PetAnimationStateMachine(initialState: .idle)
         let petMood = PetMood(happiness: petIdentity.happiness)
         let interactionView = PetInteractionView(frame: NSRect(origin: .zero, size: petSize))
@@ -299,6 +354,15 @@ public final class PetWindowController: NSWindowController {
 
         super.init(window: window)
 
+        scene.onCompanionStrike = { [weak self] keyCode in
+            MainActor.assumeIsolated { self?.playCompanionTypingSound(keyCode: keyCode) }
+        }
+        scene.onDeskParked = { [weak self] image in
+            MainActor.assumeIsolated { self?.parkDesk(image) }
+        }
+        scene.onDeskReturned = { [weak self] in
+            MainActor.assumeIsolated { self?.collectParkedDesk() }
+        }
         shouldCascadeWindows = false
         window.backgroundColor = .clear
         window.isOpaque = false
@@ -365,6 +429,7 @@ public final class PetWindowController: NSWindowController {
         bubbleDismissWorkItem = nil
         bubblePresentationGeneration &+= 1
         bubbleWindow?.orderOut(nil)
+        collectParkedDesk()
         petScene.setRenderingVisible(false)
 
         guard let window, window.isVisible else {
@@ -423,6 +488,7 @@ public final class PetWindowController: NSWindowController {
         reloadSounds(for: selectedDirectory)
         applyAnimation(.idle)
         updatePetScale(for: petScene.size)
+        onAppearanceChanged?()
 
         do {
             try updatePetIdentity { $0.spritePack = resolvedID }
@@ -465,6 +531,7 @@ public final class PetWindowController: NSWindowController {
             return
         }
 
+        clickStartLocation = event.locationInWindow
         let shouldStartDragAnimation = ClickGesturePlanner.shouldStartDragAnimation(clickCount: event.clickCount)
         if shouldStartDragAnimation {
             isDoubleClickPending = false
@@ -474,6 +541,8 @@ public final class PetWindowController: NSWindowController {
             singleClickWorkItem = nil
         }
         cancelAutonomousMovement()
+        petScene.stopTypingReaction()
+        petScene.stopPointerReaction()
         // Always resume rendering on any click so that paused SKAction processing wakes up
         // and the upcoming drag/react animation can actually play.
         petScene.resumeRendering()
@@ -556,6 +625,8 @@ public final class PetWindowController: NSWindowController {
         let dragVelocity = didDrag ? currentDragVelocity() : nil
         // NSEvent 只在事件分发期间有效，跨 Task 读取前先把需要的值取出来。
         let clickCount = event.clickCount
+        let clickLocation = clickStartLocation
+        clickStartLocation = nil
         cancelDragLongPressBubble()
 
         dragStartMouseLocation = nil
@@ -632,6 +703,12 @@ public final class PetWindowController: NSWindowController {
                     }
 
                     self.singleClickWorkItem = nil
+                    if let clickLocation,
+                       self.petScene.patLiveSiameseHead(at: clickLocation, size: self.petScene.size) {
+                        self.soundManager?.playCompanionSound(for: "purr")
+                        self.showBubble(L10n.tr("pet.purr_bubble"))
+                        return
+                    }
                     self.onPetClick?(
                         self.petID.uuidString,
                         self.petIdentity.name,
@@ -774,6 +851,12 @@ public final class PetWindowController: NSWindowController {
         petScene.resumeRendering()
         executeAIAction(action.animation)
         showBubble(L10n.tr("home.response.\(action.rawValue)"))
+    }
+
+    @discardableResult
+    func setInputGuardWag(_ active: Bool) -> Bool {
+        if active && (!isPetVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { return false }
+        return petScene.setInputGuardWag(active)
     }
 
     // MARK: - Hover reaction
@@ -1145,7 +1228,38 @@ public final class PetWindowController: NSWindowController {
         bubblePresentationGeneration &+= 1
         bubbleWindow?.close()
         bubbleWindow = nil
+        parkedDeskWindow?.close()
+        parkedDeskWindow = nil
         close()
+    }
+
+    /// The cat leaves its desk behind instead of carrying it around the screen.
+    private func parkDesk(_ image: NSImage) {
+        guard wantsPetVisible, let petWindow = window, petWindow.isVisible else { return }
+        let parked: NSWindow
+        if let existing = parkedDeskWindow {
+            parked = existing
+        } else {
+            parked = NSWindow(contentRect: petWindow.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            parked.backgroundColor = .clear
+            parked.isOpaque = false
+            parked.hasShadow = false
+            parked.level = .floating
+            parked.ignoresMouseEvents = true
+            parked.isReleasedWhenClosed = false
+            let imageView = NSImageView()
+            imageView.imageScaling = .scaleAxesIndependently
+            parked.contentView = imageView
+            parkedDeskWindow = parked
+        }
+        (parked.contentView as? NSImageView)?.image = image
+        parked.collectionBehavior = Self.collectionBehavior(for: configManager.config.spaceMode)
+        parked.setFrame(petWindow.frame, display: false)
+        parked.orderFrontRegardless()
+    }
+
+    private func collectParkedDesk() {
+        parkedDeskWindow?.orderOut(nil)
     }
 
     func showBubble(_ text: String, duration: TimeInterval = 2.0) {

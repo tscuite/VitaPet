@@ -59,7 +59,8 @@ private final class GoogleFixture: URLProtocol, @unchecked Sendable {
             return
         }
         let path = request.url!.path
-        let name = path.hasSuffix("/usage") ? "usage" : path.hasSuffix("profiles/me") ? "profile" : "resets"
+        precondition(path == "/backend-api/wham/usage" || path == "/backend-api/wham/rate-limit-reset-credits")
+        let name = path.hasSuffix("/usage") ? "usage" : "resets"
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Modules/UsageMonitor/Tests/Fixtures")
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! Data(contentsOf: fixtures.appendingPathComponent("codex-\(name).json")))
@@ -107,16 +108,16 @@ func googleGateChecks(_ root: URL) async throws {
     GoogleFixture.reset(.ready)
     for _ in 0..<2 {
         let reading = try await UsageTransport.fetch(quotaRequest(), provider: .codex, configuration: configuration())
-        precondition(reading.tokenUsage != nil && reading.resetCredits != nil)
+        precondition(!reading.limits.isEmpty && reading.resetCredits != nil)
     }
     let requests = GoogleFixture.requests()
-    precondition(requests.count == 12 && requests.filter { $0.url?.host == "www.google.com" }.count == 6,
-                 "Every Codex GET, including profile/reset statistics, needs a new Google check; no cached allow result")
+    precondition(requests.count == 8 && requests.filter { $0.url?.host == "www.google.com" }.count == 4,
+                 "Every Codex GET, including unused resets, needs a new Google check; no cached allow result")
     GoogleFixture.reset(.failAfterFirst)
     let partial = try await UsageTransport.fetch(quotaRequest(), provider: .codex, configuration: configuration())
-    precondition(!partial.limits.isEmpty && partial.tokenUsage == nil && partial.resetCredits == nil
+    precondition(!partial.limits.isEmpty && partial.resetCredits == nil
                  && partial.detail == UsageFailure.googleUnavailable.errorDescription,
-                 "Losing Google after primary quota prevents auxiliaries, keeps valid quota and reports the skipped requests")
+                 "Losing Google after primary quota prevents the reset lookup but keeps valid quota")
     precondition(GoogleFixture.requests().filter { $0.url?.host != "www.google.com" }.count == 1)
     GoogleFixture.reset(.hang)
     let pending = Task { try await UsageTransport.fetch(quotaRequest(), provider: .codex, configuration: configuration()) }

@@ -25,13 +25,27 @@ struct UsagePresentationChecks {
         precondition(UsagePresentation.percent(0.9999) == "100%")
         precondition(UsagePresentation.percent(1) == "100%")
         precondition(UsagePresentation.percent(1.25) == "125%")
-        precondition(UsagePresentation.budgetPercent(nil) == "—" && UsagePresentation.budgetPercent(.nan) == "—")
-        precondition(UsagePresentation.budgetPercent(-1) == "—" && UsagePresentation.budgetPercent(0) == "0%")
-        precondition(UsagePresentation.budgetPercent(24) == "24%")
-        precondition(UsagePresentation.budgetPercent(80) == "80%")
-        precondition(UsagePresentation.budgetPercent(Decimal(string: "0.0001")) == "<0.1%")
-        precondition(UsagePresentation.budgetPercent(125) == "125%")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        var spend = UsageCalendarSpend(now: now, calendar: calendar, today: .init(usd: 0), monthToDate: .init(usd: 25.98))
+        let known = UsagePresentation.calendarCosts(spend, now: now, calendar: calendar)
+        precondition(known.today == "$0.00" && known.month == "$25.98")
+        spend.today.usd = Decimal(string: "0.0001")
+        let small = UsagePresentation.calendarCosts(spend, now: now, calendar: calendar)
+        precondition(small.today == "<$0.01")
+        let newDay = calendar.date(byAdding: .day, value: 1, to: now)!
+        let nextDay = UsagePresentation.calendarCosts(spend, now: newDay, calendar: calendar)
+        precondition(nextDay.today == nil && nextDay.month == "$25.98", "Don't label yesterday's cached spend as today")
+        let newMonth = calendar.dateInterval(of: .month, for: now)!.end
+        let nextMonth = UsagePresentation.calendarCosts(spend, now: newMonth, calendar: calendar)
+        precondition(nextMonth.today == nil && nextMonth.month == nil, "Don't show the prior month's cached total")
+        let unpriced = UsageCalendarSpend(now: now, calendar: calendar,
+            today: .init(records: 1, unpriced: 1), monthToDate: .init(records: 1, unpriced: 1))
+        for summary in [nil, unpriced] {
+            let missing = UsagePresentation.calendarCosts(summary, now: now, calendar: calendar)
+            precondition(missing.today == nil && missing.month == nil, "No priced Pi records means no rows")
+        }
         for locale in ["en", "zh-Hans"] {
             L10n.locale = locale
             precondition(UsagePresentation.countdown(to: now, now: now) == L10n.tr("usage.reset_due"))
@@ -52,10 +66,9 @@ struct UsagePresentationChecks {
                 precondition(UsagePresentation.detail("Last successful reading (cached). " + notice)
                     == L10n.tr("usage.cached_reading") + " " + L10n.tr(key))
             }
-            for suffix in ["estimate", "today", "last7days", "last30days", "scan", "sources", "no_logs",
-                           "no_records", "reference", "incomplete"] {
-                precondition(!L10n.tr("usage.spend." + suffix).hasPrefix("usage."))
-            }
+            precondition(L10n.tr("usage.spend.estimate") == "pro", "DeepSeek uses the same pro subtitle in both languages")
+            precondition(!L10n.tr("usage.spend.today").hasPrefix("usage."))
+            precondition(L10n.tr("usage.pi_cost.today") == "Today" && L10n.tr("usage.pi_cost.month") == "Month")
             for style in UsageBarSurfaceStyle.allCases {
                 for suffix in ["", "_hint"] {
                     precondition(!L10n.tr("usage.surface.\(style.rawValue)\(suffix)").hasPrefix("usage."))

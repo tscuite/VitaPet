@@ -30,7 +30,7 @@ swiftc "${FLAGS[@]}" -enable-testing -emit-library -emit-module -module-name Cod
   -emit-module-path "$CHECK/CodeNotchReference.swiftmodule" -o "$CHECK/libCodeNotchReference.dylib"
 swiftc "${FLAGS[@]}" -parse-as-library "${LINK[@]}" -lCodeNotchReference "$BIN/Localization.o" \
   Modules/ChatUI/Sources/UsageTooltipCopy.swift Modules/ChatUI/Sources/UsageResetCopy.swift \
-  Modules/ChatUI/Sources/UsageTokenFormat.swift scripts/CodexParityChecks.swift -o "$CHECK/CodexParityChecks"
+  scripts/CodexParityChecks.swift -o "$CHECK/CodexParityChecks"
 "$CHECK/CodexParityChecks"
 swiftc "${FLAGS[@]}" -D USAGE_PRESENTATION_CHECKS "${LINK[@]}" "$BIN/Localization.o" \
   Modules/ChatUI/Sources/UsagePresentation.swift Modules/ChatUI/Tests/UsagePresentationChecks.swift \

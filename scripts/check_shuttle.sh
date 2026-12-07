@@ -22,5 +22,6 @@ swiftc -sdk "$SDK" -target "$(uname -m)-apple-macosx14.0" -swift-version 6 -stri
   -parse-as-library -D SHUTTLE_MENU_CHECKS -I "$BIN" \
   "$BIN/Localization.o" "$BIN/ChatUI.o" "$BIN/AIEngine.o" "$BIN/RenderEngine.o" "$BIN/EventBus.o" "$BIN/UsageMonitor.o" \
   App/Sources/ShuttlePlugin.swift App/Sources/ShuttleMenuController.swift App/Sources/StatusBarController.swift \
+  App/Sources/InputLockController.swift \
   scripts/ShuttleChecks.swift -o "$CHECK/ShuttleChecks"
 "$CHECK/ShuttleChecks" "$@"

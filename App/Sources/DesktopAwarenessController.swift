@@ -22,6 +22,9 @@ final class DesktopAwarenessController {
 
     var getPetControllers: (() -> [PetWindowController])?
 
+    /// The play rule means fullscreen-ish games: typing and mouse companionship pause there.
+    var pausesCompanions: Bool { currentRule?.animation == "play" }
+
     init(userDefaults: UserDefaults = .standard) {
         isEnabled = userDefaults.object(forKey: Self.isEnabledDefaultsKey) as? Bool ?? true
         rules = AppBehaviorRules.loadRules()

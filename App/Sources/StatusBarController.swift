@@ -1,10 +1,12 @@
 import AppKit
 import ChatUI
+import CoreGraphics
 import Localization
 import RenderEngine
+import ServiceManagement
 
 @MainActor
-final class StatusBarController: NSObject, NSMenuDelegate {
+final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     struct PomodoroMenuState {
         let statusText: String
         let startEnabled: Bool
@@ -25,6 +27,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let addPetAction: @MainActor () -> Void
     private let removePetAction: @MainActor (UUID) -> Void
     private let listPets: @MainActor () -> [(id: UUID, name: String)]
+    private let isPetVisibleForPet: @MainActor (UUID) -> Bool
+    private let setPetVisible: @MainActor (UUID, Bool) -> Void
     private let debugTriggerAnimation: @MainActor (String) -> Void
     private let debugTriggerBehavior: @MainActor (String) -> Void
     private let debugListBehaviors: @MainActor () -> [String]
@@ -36,9 +40,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let skipPomodoroAction: @MainActor () -> Void
     private let statusItem: NSStatusItem
     private let shuttleMenuController: ShuttleMenuController
+    private let inputLockController: InputLockController
     private let addPetMenuItem = NSMenuItem()
     private let removePetMenuItem = NSMenuItem()
     private let toggleMenuItem = NSMenuItem()
+    private let showAllPetsMenuItem = NSMenuItem()
     private let miniGamesMenuItem = NSMenuItem(title: L10n.menuMiniGames, action: nil, keyEquivalent: "")
     private let pomodoroMenuItem = NSMenuItem(title: L10n.menuPomodoro, action: nil, keyEquivalent: "")
     private let petSizeMenuItem = NSMenuItem(title: L10n.menuPetSize, action: nil, keyEquivalent: "")
@@ -47,15 +53,23 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var usageToggle: (@MainActor () -> Void)?
     private var usageRefresh: (@MainActor () -> Void)?
     private var usageSettings: (@MainActor () -> Void)?
+    private let requestAccessibility: @MainActor () -> Void
     private var usageLook: (@MainActor () -> Void)?
     private let usageToggleMenuItem = NSMenuItem()
     private let usageRefreshMenuItem = NSMenuItem()
+    private var petVisibilityItems: [(id: UUID, item: NSMenuItem)] = []
     private var cachedMiniGameNames: [String]?
     #if DEBUG
     private var cachedDebugBehaviorNames: [String]?
     #endif
     var onStartGame: ((String) -> Void)?
     var availableMiniGames: (() -> [String])?
+    var onInputLockChanged: ((Bool) -> Void)? {
+        get { inputLockController.onActiveChanged }
+        set { inputLockController.onActiveChanged = newValue }
+    }
+    private let inputAwarenessEnabled: @MainActor () -> Bool
+    private let setInputAwarenessEnabled: @MainActor (Bool) -> Void
     private var petSizeOptions: [(title: String, size: CGFloat)] {
         [
             (L10n.menuSizeSmall, 48),
@@ -69,6 +83,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         chatController: ChatWindowController,
         isPetVisible: @escaping @MainActor () -> Bool,
         togglePetVisibility: @escaping @MainActor () -> Void,
+        petNameForWindow: @escaping @MainActor (Int) -> String?,
         currentPetSize: @escaping @MainActor () -> CGFloat,
         currentMoodLevel: @escaping @MainActor () -> PetMood.MoodLevel,
         currentHappiness: @escaping @MainActor () -> Int = { 50 },
@@ -77,6 +92,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         addPet: @escaping @MainActor () -> Void,
         removePet: @escaping @MainActor (UUID) -> Void,
         listPets: @escaping @MainActor () -> [(id: UUID, name: String)],
+        isPetVisibleForPet: @escaping @MainActor (UUID) -> Bool = { _ in true },
+        setPetVisible: @escaping @MainActor (UUID, Bool) -> Void = { _, _ in },
         pomodoroMenuState: @escaping @MainActor () -> PomodoroMenuState = {
             PomodoroMenuState(
                 statusText: L10n.menuPomodoroIdle,
@@ -95,11 +112,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         debugTriggerBehavior: @escaping @MainActor (String) -> Void = { _ in },
         debugListBehaviors: @escaping @MainActor () -> [String] = { [] },
         debugTriggerInteraction: @escaping @MainActor () -> Void = {},
+        inputAwarenessEnabled: @escaping @MainActor () -> Bool = { false },
+        setInputAwarenessEnabled: @escaping @MainActor (Bool) -> Void = { _ in },
+        requestAccessibility: @escaping @MainActor () -> Void = {},
         shuttleMenuController: ShuttleMenuController = ShuttleMenuController()
     ) {
         self.chatController = chatController
+        self.inputAwarenessEnabled = inputAwarenessEnabled
+        self.setInputAwarenessEnabled = setInputAwarenessEnabled
+        self.requestAccessibility = requestAccessibility
         self.isPetVisible = isPetVisible
         self.togglePetVisibilityAction = togglePetVisibility
+        self.inputLockController = InputLockController(petNameForWindow: petNameForWindow)
         self.currentPetSize = currentPetSize
         self.currentMoodLevel = currentMoodLevel
         self.currentHappiness = currentHappiness
@@ -108,6 +132,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.addPetAction = addPet
         self.removePetAction = removePet
         self.listPets = listPets
+        self.isPetVisibleForPet = isPetVisibleForPet
+        self.setPetVisible = setPetVisible
         self.pomodoroMenuState = pomodoroMenuState
         self.startPomodoroAction = startPomodoro
         self.pauseOrResumePomodoroAction = pauseOrResumePomodoro
@@ -133,6 +159,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         updatePetSizeMenuState()
         addPetMenuItem.isEnabled = canAddPet()
         updateRemovePetMenu()
+        if let petVisibilityMenu = toggleMenuItem.submenu {
+            updatePetVisibilityMenu(petVisibilityMenu)
+        }
         updateMiniGamesMenu(in: menu)
         updatePomodoroMenu()
         updateUsageMenu()
@@ -140,6 +169,75 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         updateDebugMenu(in: menu)
         #endif
         refreshMoodTooltip()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleInputAwareness(_:)) {
+            item.state = inputAwarenessState()
+            return true
+        }
+        if item.action == #selector(lockInput) {
+            // Missing permission must stay clickable so the item can open its settings pane.
+            return isPetVisible()
+        }
+        guard item.action == #selector(toggleLaunchAtLogin) else { return true }
+        guard isRunningFromAppBundle else { return false }
+
+        let status = SMAppService.mainApp.status
+        item.state = status == .enabled ? .on : .off
+        item.title = L10n.tr(status == .requiresApproval ? "menu.launch_at_login_approval" : "menu.launch_at_login")
+        return true
+    }
+
+    private var isRunningFromAppBundle: Bool {
+        Bundle.main.bundleURL.pathExtension == "app"
+    }
+
+    /// ✓ on and listening, – on but Input Monitoring not granted yet, ☐ off.
+    private func inputAwarenessState() -> NSControl.StateValue {
+        guard inputAwarenessEnabled() else { return .off }
+        return CGPreflightListenEventAccess() ? .on : .mixed
+    }
+
+    @objc private func toggleInputAwareness(_ sender: NSMenuItem) {
+        setInputAwarenessEnabled(!inputAwarenessEnabled())
+        sender.state = inputAwarenessState()
+    }
+
+    @objc private func lockInput() {
+        guard isPetVisible() else { return }
+        guard inputLockController.hasAccessibilityAccess else {
+            requestAccessibility()
+            return
+        }
+        inputLockController.lock()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        guard isRunningFromAppBundle else { return }
+        let service = SMAppService.mainApp
+        do {
+            switch service.status {
+            case .enabled: try service.unregister()
+            // A main app may report .notFound until it is registered for the first time.
+            case .notRegistered, .notFound: try service.register()
+            case .requiresApproval: break
+            default: return
+            }
+        } catch {
+            if service.status != .requiresApproval {
+                let alert = NSAlert()
+                alert.messageText = L10n.tr("menu.launch_at_login_error")
+                alert.informativeText = error.localizedDescription
+                NSApp.activate()
+                alert.runModal()
+                return
+            }
+        }
+
+        if service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 
     func configureUsageBar(
@@ -202,7 +300,42 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc
     private func togglePetVisibility() {
         togglePetVisibilityAction()
-        updateToggleTitle()
+        updatePetVisibilityMenuItems()
+    }
+
+    /// The 显示宠物 submenu holds the all-pets toggle plus one show/hide row per pet.
+    private func updatePetVisibilityMenu(_ submenu: NSMenu) {
+        let pets = listPets()
+        if petVisibilityItems.map(\.id) != pets.map(\.id) {
+            submenu.removeAllItems()
+            petVisibilityItems = []
+            submenu.addItem(showAllPetsMenuItem)
+            submenu.addItem(.separator())
+            for pet in pets {
+                let item = NSMenuItem(title: pet.name, action: #selector(togglePetVisibilityForPet(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = pet.id
+                submenu.addItem(item)
+                petVisibilityItems.append((pet.id, item))
+            }
+        }
+        updatePetVisibilityMenuItems()
+    }
+
+    private func updatePetVisibilityMenuItems() {
+        let anyVisible = isPetVisible()
+        showAllPetsMenuItem.title = anyVisible ? L10n.menuHideAllPets : L10n.menuShowAllPets
+        toggleMenuItem.image = NSImage(systemSymbolName: anyVisible ? "eye" : "eye.slash", accessibilityDescription: nil)
+        for (id, item) in petVisibilityItems {
+            item.state = isPetVisibleForPet(id) ? .on : .off
+        }
+    }
+
+    @objc
+    private func togglePetVisibilityForPet(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        setPetVisible(id, !isPetVisibleForPet(id))
+        updatePetVisibilityMenuItems()
     }
 
     @objc
@@ -239,11 +372,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        addMenuItem(to: menu, title: L10n.tr("home.title"), symbolName: "house", action: #selector(openCompanionHome), keyEquivalent: "1")
         addMenuItem(to: menu, title: L10n.menuChat, symbolName: "bubble.left", action: #selector(openChat))
-        toggleMenuItem.target = self
-        toggleMenuItem.action = #selector(togglePetVisibility)
-        menu.addItem(toggleMenuItem)
         menu.addItem(.separator())
 
         let pluginsItem = NSMenuItem(title: L10n.menuPlugins, action: nil, keyEquivalent: "")
@@ -251,7 +380,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let pluginsMenu = NSMenu(title: pluginsItem.title)
         pluginsMenu.autoenablesItems = false
         pluginsItem.submenu = pluginsMenu
-        menu.addItem(pluginsItem)
 
         let usageItem = NSMenuItem(title: L10n.tr("usage.menu.title"), action: nil, keyEquivalent: "")
         usageItem.image = NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
@@ -269,6 +397,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         usageItem.submenu = usageMenu
         pluginsMenu.addItem(usageItem)
         pluginsMenu.addItem(shuttleMenuController.menuItem)
+
         updateUsageMenu()
 
         pomodoroMenuItem.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
@@ -280,7 +409,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         miniGamesMenuItem.submenu = NSMenu(title: L10n.menuMiniGames)
         miniGamesMenuItem.tag = 997
         menu.addItem(miniGamesMenuItem)
+        menu.addItem(pluginsItem)
         menu.addItem(.separator())
+
+        addMenuItem(to: menu, title: L10n.tr("home.title"), symbolName: "house", action: #selector(openCompanionHome))
 
         let petManagementItem = NSMenuItem(title: L10n.settingsPetManagement, action: nil, keyEquivalent: "")
         petManagementItem.image = NSImage(systemSymbolName: "pawprint", accessibilityDescription: nil)
@@ -306,9 +438,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         petSizeMenuItem.submenu = makePetSizeMenu()
         petMenu.addItem(petSizeMenuItem)
 
+        toggleMenuItem.title = L10n.menuShowPet
+        showAllPetsMenuItem.target = self
+        showAllPetsMenuItem.action = #selector(togglePetVisibility)
+        let petVisibilityMenu = NSMenu(title: L10n.menuShowPet)
+        petVisibilityMenu.autoenablesItems = false
+        toggleMenuItem.submenu = petVisibilityMenu
+        menu.addItem(toggleMenuItem)
+
         menu.addItem(.separator())
+        addMenuItem(to: menu, title: L10n.tr("menu.screen_lock"), symbolName: "lock.shield", action: #selector(lockInput), keyEquivalent: "1")
         addMenuItem(to: menu, title: L10n.menuActivityLog, symbolName: "list.bullet.rectangle", action: #selector(openActivityLog))
         addMenuItem(to: menu, title: L10n.menuStatistics, symbolName: "chart.bar", action: #selector(openStatistics))
+        addMenuItem(to: menu, title: L10n.tr("menu.input_awareness"), symbolName: "keyboard", action: #selector(toggleInputAwareness(_:)))
+        addMenuItem(to: menu, title: L10n.tr("menu.launch_at_login"), symbolName: "power.circle", action: #selector(toggleLaunchAtLogin))
         addMenuItem(to: menu, title: L10n.menuSettings, symbolName: "gearshape", action: #selector(openSettings), keyEquivalent: ",")
 
         #if DEBUG
@@ -402,8 +545,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     private func updateToggleTitle() {
-        toggleMenuItem.title = isPetVisible() ? L10n.menuHidePet : L10n.menuShowPet
-        toggleMenuItem.image = NSImage(systemSymbolName: isPetVisible() ? "eye.slash" : "eye", accessibilityDescription: nil)
+        updatePetVisibilityMenuItems()
     }
 
     private func makePetSizeMenu() -> NSMenu {

@@ -24,7 +24,6 @@ struct ActionSpec {
 let packs = [
     Pack(directory: "Modules/RenderEngine/Resources", prefix: "pet"),
     Pack(directory: "Modules/RenderEngine/Resources/SpritePacks/PixelCat", prefix: "cat"),
-    Pack(directory: "Modules/RenderEngine/Resources/SpritePacks/PixelDog", prefix: "dog"),
     Pack(directory: "Modules/RenderEngine/Resources/SpritePacks/PixelFox", prefix: "fox")
 ]
 

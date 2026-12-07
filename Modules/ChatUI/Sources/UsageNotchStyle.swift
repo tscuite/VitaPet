@@ -28,7 +28,9 @@ enum UsageNotchLayout {
         let font = NSFont.systemFont(ofSize: percentFontSize, weight: .semibold)
         return ceil(font.ascender - font.descender + font.leading)
     }()
-    static var cellExtent: CGFloat { ringDiameter + ringLabelGap + percentLineHeight }
+    // The percent label lives in the hover card now; the cell is ring-only, so the
+    // strip reverts to the upstream ring-depth design (px(186)) without the label block.
+    static var cellExtent: CGFloat { ringDiameter }
     static var bodyDepth: CGFloat { px(186) - ringDiameter + cellExtent }
     static func shapeLength(count: Int) -> CGFloat {
         2 * curlRadius + 2 * padStart + CGFloat(count) * ringDiameter + CGFloat(max(0, count - 1)) * cellSpacing

@@ -568,6 +568,29 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.messages[0].petName, "Mochi")
     }
 
+    func testTargetedMessages_landInRequestedConversationRegardlessOfSelection() {
+        let viewModel = ChatViewModel()
+        let first = viewModel.createGroupChat(title: "A", participantIds: [])
+        let second = viewModel.createGroupChat(title: "B", participantIds: [])
+
+        viewModel.selectConversation(first.id)
+        viewModel.addExternalMessage("request for A", to: first.id)
+        viewModel.selectConversation(second.id)
+        viewModel.addAssistantMessage("reply to A", to: first.id, displayThinking: false)
+
+        XCTAssertEqual(viewModel.messages.map(\.content), [], "The newly selected conversation stays empty")
+        viewModel.selectConversation(first.id)
+        XCTAssertEqual(viewModel.messages.map(\.content), ["request for A", "reply to A"])
+        XCTAssertEqual(
+            viewModel.conversations.first(where: { $0.id == first.id })?.lastMessage,
+            "reply to A"
+        )
+        XCTAssertEqual(
+            viewModel.conversations.first(where: { $0.id == second.id })?.lastMessage,
+            ""
+        )
+    }
+
     private func wait(for viewModel: ChatViewModel, count: Int, timeout: TimeInterval = 1.0) {
         let start = Date()
         while viewModel.messages.count < count && Date().timeIntervalSince(start) < timeout {

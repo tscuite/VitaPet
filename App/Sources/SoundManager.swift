@@ -13,6 +13,10 @@ final class SoundManager {
     private var currentSound: NSSound?
     private var lastPlayedState: String?
     private var lastPlayTime: Date = .distantPast
+    /// Typing clicks must overlap; a single NSSound would cut each key off.
+    private var companionSounds: [NSSound] = []
+    private var companionIndex = 0
+    private var companionLastPlay: [String: Date] = [:]
 
     init(userDefaults: UserDefaults = .standard) {
         isEnabled = userDefaults.object(forKey: Self.isEnabledDefaultsKey) as? Bool ?? false
@@ -35,6 +39,28 @@ final class SoundManager {
             if FileManager.default.fileExists(atPath: url.path) {
                 soundMap[state] = url
             }
+        }
+    }
+
+    /// Short overlapping sounds (typing clicks, purr). Same-state repeats are collapsed,
+    /// otherwise three pooled players rotate so fast typing keeps its clicks.
+    func playCompanionSound(for state: String) {
+        guard isEnabled, volume > 0 else { return }
+        guard let url = soundMap[state] else { return }
+        let now = Date()
+        if let last = companionLastPlay[state], now.timeIntervalSince(last) < 0.07 { return }
+        companionLastPlay[state] = now
+        if companionLastPlay.count > 24 { companionLastPlay.removeAll(keepingCapacity: true) }
+        if companionSounds.count < 3 {
+            guard let sound = NSSound(contentsOf: url, byReference: true) else { return }
+            companionSounds.append(sound)
+        }
+        let slot = companionIndex % companionSounds.count
+        companionIndex = slot + 1
+        if let sound = NSSound(contentsOf: url, byReference: true) {
+            companionSounds[slot] = sound
+            sound.volume = volume
+            sound.play()
         }
     }
 
@@ -61,6 +87,8 @@ final class SoundManager {
         if !enabled {
             currentSound?.stop()
             currentSound = nil
+            companionSounds.forEach { $0.stop() }
+            companionSounds.removeAll()
         }
     }
 
@@ -78,6 +106,8 @@ final class SoundManager {
         if !enabled {
             currentSound?.stop()
             currentSound = nil
+            companionSounds.forEach { $0.stop() }
+            companionSounds.removeAll()
         } else {
             currentSound?.volume = self.volume
         }

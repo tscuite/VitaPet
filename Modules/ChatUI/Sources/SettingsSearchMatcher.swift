@@ -55,6 +55,9 @@ enum SettingsSectionID: String, CaseIterable, Hashable, Sendable {
                 L10n.settingsPetManagementDelete,
                 L10n.settingsPetManagementAdd,
                 L10n.settingsPetManagementMaxReached,
+                "外观", "appearance", "毛色", "coat", "3D",
+                "siamese", "black cat", "ragdoll", "orange tabby", "calico", "tuxedo",
+                "暹罗猫", "小黑猫", "布偶猫", "橘猫", "三花猫", "奶牛猫",
                 "宠物管理", "宠物", "名称", "外观", "大小", "性别", "年龄", "性格", "爱好",
                 "气泡文字", "独立音效", "重置", "pet", "profile", "personality", "hobbies",
             ]

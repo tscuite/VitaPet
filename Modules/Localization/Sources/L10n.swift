@@ -17,6 +17,8 @@ public enum L10n {
     public static var menuSizeExtraLarge: String { tr("menu.size.extra_large") }
     public static var menuHidePet: String { tr("menu.hide_pet") }
     public static var menuShowPet: String { tr("menu.show_pet") }
+    public static var menuHideAllPets: String { tr("menu.hide_all_pets") }
+    public static var menuShowAllPets: String { tr("menu.show_all_pets") }
     public static var menuQuit: String { tr("menu.quit") }
     public static var menuAddPet: String { tr("menu.add_pet") }
     public static var menuRemovePet: String { tr("menu.remove_pet") }
@@ -97,6 +99,21 @@ public enum L10n {
     public static var settingsPetManagementName: String { tr("settings.pet_management.name") }
     public static var settingsPetManagementAppearance: String { tr("settings.pet_management.appearance") }
     public static var settingsPetManagementSize: String { tr("settings.pet_management.size") }
+    public static var settingsPetKeyboardLayout: String { tr("settings.pet_management.keyboard_layout") }
+    public static var settingsPetKeyboardLayoutCompact: String { tr("settings.pet_management.keyboard_layout_compact") }
+    public static var settingsPetKeyboardLayoutFull: String { tr("settings.pet_management.keyboard_layout_full") }
+    public static var settingsPetKeyboardFacing: String { tr("settings.pet_management.keyboard_facing") }
+    public static var settingsPetKeyboardFacingCat: String { tr("settings.pet_management.keyboard_facing_cat") }
+    public static var settingsPetKeyboardFacingViewer: String { tr("settings.pet_management.keyboard_facing_viewer") }
+    public static var settingsPetHeadset: String { tr("settings.pet_management.headset") }
+    public static var settingsPetHeadsetOff: String { tr("settings.pet_management.headset_off") }
+    public static var settingsPetHeadsetOn: String { tr("settings.pet_management.headset_on") }
+    public static var settingsPetCollar: String { tr("settings.pet_management.collar") }
+    public static var settingsPetCollarNone: String { tr("settings.pet_management.collar_none") }
+    public static var settingsPetCollarRed: String { tr("settings.pet_management.collar_red") }
+    public static var settingsPetCollarBlue: String { tr("settings.pet_management.collar_blue") }
+    public static var settingsPetCollarPink: String { tr("settings.pet_management.collar_pink") }
+    public static var settingsPetCollarGreen: String { tr("settings.pet_management.collar_green") }
     public static var settingsPetManagementGender: String { tr("settings.pet_management.gender") }
     public static var settingsPetManagementGenderMale: String { tr("settings.pet_management.gender_male") }
     public static var settingsPetManagementGenderFemale: String { tr("settings.pet_management.gender_female") }

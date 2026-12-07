@@ -15,12 +15,16 @@ public actor FSEventsMonitor: EventSource {
     private final class CallbackContext: @unchecked Sendable {
         let eventBus: EventBus
         let excludedRoots: [String]
+        /// Roots as the caller spelled them, for the syscall-free raw-path pre-filter.
+        let rawExcludedRoots: [String]
         let excludedPathComponents: Set<String>
         let publicationTracker = EventPublicationTracker()
 
-        init(eventBus: EventBus, excludedRoots: [String], excludedPathComponents: Set<String>) {
+        init(eventBus: EventBus, excludedRoots: [String], rawExcludedRoots: [String],
+             excludedPathComponents: Set<String>) {
             self.eventBus = eventBus
             self.excludedRoots = excludedRoots
+            self.rawExcludedRoots = rawExcludedRoots
             self.excludedPathComponents = excludedPathComponents
         }
     }
@@ -48,6 +52,17 @@ public actor FSEventsMonitor: EventSource {
 
         for index in 0..<numEvents {
             guard let changedPath = paths[index] as? String else {
+                continue
+            }
+            // Syscall-free pre-filter on the raw path. Most events under $HOME are noise
+            // (caches, session logs — easily 100+/s during agent work); URL allocation and
+            // symlink resolution for those were the monitor's dominant cost. Survivors
+            // still get the full resolved-path check below.
+            if FSEventsMonitor.isExcluded(
+                changedPath,
+                roots: context.rawExcludedRoots,
+                components: context.excludedPathComponents
+            ) {
                 continue
             }
             let normalizedPath = URL(fileURLWithPath: changedPath)
@@ -113,6 +128,7 @@ public actor FSEventsMonitor: EventSource {
         let context = CallbackContext(
             eventBus: eventBus,
             excludedRoots: excludedRoots,
+            rawExcludedRoots: Self.rawRoots(excludedRoots),
             excludedPathComponents: excludedPathComponents
         )
         let contextPointer = Unmanaged.passRetained(context).toOpaque()
@@ -172,6 +188,14 @@ public actor FSEventsMonitor: EventSource {
         FSEventStreamRelease(streamRef)
         self.streamRef = nil
         await drainAndReleaseContextIfNeeded()
+    }
+
+    /// Textual normalization for the raw pre-filter roots: no symlink resolution,
+    /// no allocation beyond trimming a trailing separator.
+    private static func rawRoots(_ roots: [String]) -> [String] {
+        roots.map { root in
+            root.count > 1 && root.hasSuffix("/") ? String(root.dropLast()) : root
+        }
     }
 
     /// Exposed for tests; `path` must already be normalized.

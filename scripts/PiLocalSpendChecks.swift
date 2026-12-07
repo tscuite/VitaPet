@@ -28,11 +28,12 @@ func piLocalSpendChecks(_ root: URL) async throws {
         precondition(reading.provider == .deepseek && reading.limits.isEmpty && reading.status == .ready)
         return reading.localSpend!
     }
-    func row(_ id: String, _ date: Date, _ cost: Any?, model: String = "deepseek-v4-pro") -> [String: Any] {
+    func row(_ id: String, _ date: Date, _ cost: Any?, model: String = "deepseek-v4-pro",
+             provider: String = "CF") -> [String: Any] {
         var usage: [String: Any] = ["input": 100, "output": 20, "cacheRead": 50, "cacheWrite": 0, "reasoning": 10]
         if let cost { usage["cost"] = ["total": cost] }
         return ["type": "message", "id": id, "timestamp": date.ISO8601Format(), "message": [
-            "role": "assistant", "provider": "CF", "model": model, "responseId": "gateway-reuses-this-id",
+            "role": "assistant", "provider": provider, "model": model, "responseId": "gateway-reuses-this-id",
             "timestamp": date.timeIntervalSince1970 * 1000, "usage": usage, "stopReason": "stop",
             "content": [["type": "text", "text": "private-fixture-body-do-not-retain"]]
         ]]
@@ -45,6 +46,69 @@ func piLocalSpendChecks(_ root: URL) async throws {
         }
         data.append(Data(tail.utf8)); try data.write(to: url, options: .atomic)
     }
+    let monthStart = try Date.ISO8601FormatStyle().parse("2026-03-01T08:00:00Z")
+    let nextMonth = try Date.ISO8601FormatStyle().parse("2026-04-01T07:00:00Z")
+    var routedGPT = row("routed-gpt", now, "0.25", model: "glm-gateway-alias")
+    var gptMessage = routedGPT["message"] as! [String: Any]
+    gptMessage["responseModel"] = "openai/GPT-6.2-sol"; routedGPT["message"] = gptMessage
+    let calendarRows = [row("prior-month", monthStart.addingTimeInterval(-1), 8, model: "gpt-6.2-astra"),
+        row("first-of-month", monthStart, 2, model: "gpt-6.2-sol"), row("gpt-today", today, 4, model: "gpt-6.2-astra"),
+        row("gpt-unpriced", today, 0, model: "gpt-6.2-astra"), routedGPT,
+        row("next-month", nextMonth, 9, model: "gpt-6.2-sol"), row("ds-today", today, 99),
+        row("ds-prior-month", monthStart.addingTimeInterval(-1), 11), row("ds-first", monthStart, 12),
+        row("ds-estimate-only", today, 0),
+        row("glm-prior-month", monthStart.addingTimeInterval(-1), 90, model: "glm-5.3"),
+        row("glm-first", monthStart, 5, model: "vendor/GLM-5.3"), row("glm-today", today, "0.70", model: "glm-5.3-flash"),
+        row("glm-unpriced", today, nil, model: "glm-5.3"),
+        row("claude-first", monthStart, 6, model: "us.anthropic.claude-sonnet-4-6"),
+        row("claude-on-copilot", today, 3, model: "anthropic/CLAUDE-sonnet-4-6", provider: "GitHub-Copilot"),
+        row("claude-lookalike", today, 900, model: "qwen-distilled-from-claude"),
+        row("copilot-unpriced", today, nil, model: "auto", provider: "github-copilot"),
+        row("copilot-lookalike", today, 900, model: "auto", provider: "not-github-copilot"),
+        row("ollama-first", monthStart, 9, model: "qwen3-coder:480b-cloud", provider: "ollama-cloud"),
+        row("ollama-unpriced", today, 0, model: "llama3", provider: "ollama"),
+        row("same-model-different-service", today, 900, model: "qwen3-coder:480b-cloud")]
+    let calendarClone = sessions.appendingPathComponent("calendar-clone.jsonl")
+    try save(calendarRows)
+    try save(calendarRows, at: calendarClone, id: "calendar-fork")
+    let combined = try await reader.fetch(home: home, env: [:], now: now, calendar: calendar)
+    let costs = combined.calendarSpend
+    let gpt = costs[.codex]!, glm = costs[.glm]!
+    precondition(gpt.dayStart == today && gpt.monthStart == monthStart
+        && gpt.today.usd == Decimal(string: "4.25") && gpt.monthToDate.usd == Decimal(string: "6.25")
+        && gpt.monthToDate.records == 4 && gpt.today.unpriced == 1 && !gpt.incomplete,
+        "GPT uses recorded costs, actual model, and local midnight/month boundaries; forks and future dates don't inflate totals")
+    precondition(glm.today.usd == Decimal(string: "0.70") && glm.monthToDate.usd == Decimal(string: "5.70")
+        && glm.monthToDate.records == 3 && glm.today.unpriced == 1 && !glm.incomplete,
+        "GLM variants share a ledger; actual-model routing, missing prices and fork copies never inflate it")
+    let deepSeek = costs[.deepseek]!, claude = costs[.claude]!, copilot = costs[.copilot]!, ollama = costs[.ollama]!
+    let budgetSpend = try combined.result.get().localSpend!
+    precondition(deepSeek.today.usd == 99 && deepSeek.monthToDate.usd == 111 && deepSeek.today.unpriced == 1
+        && budgetSpend.today.usd == Decimal(string: "99.0002134") && budgetSpend.last7Days.usd == budgetSpend.today.usd,
+        "DeepSeek keeps its rolling estimates; fee rows use only recorded costs inside the local month")
+    precondition(claude.today.usd == 3 && claude.monthToDate.usd == 9 && claude.monthToDate.records == 2
+        && copilot.monthToDate.usd == 3 && copilot.today.unpriced == 1,
+        "Claude uses its actual model; the same Copilot-routed request counts once on each applicable card")
+    precondition(ollama.today.usd == nil && ollama.monthToDate.usd == 9 && ollama.today.unpriced == 1,
+        "Ollama exact service IDs only; missing prices are not zero, and the same model on another service must not match")
+    let nextDay = try await reader.fetch(home: home, env: [:], now: calendar.date(byAdding: .day, value: 1, to: today)!,
+                                         calendar: calendar, byteBudget: 0, includeDeepSeek: false).calendarSpend
+    precondition(nextDay[.codex]?.today.usd == 0 && nextDay[.codex]?.monthToDate == gpt.monthToDate
+        && nextDay[.glm]?.today.usd == 0 && nextDay[.glm]?.monthToDate == glm.monthToDate
+        && nextDay[.deepseek]?.today.usd == 0 && nextDay[.deepseek]?.monthToDate == deepSeek.monthToDate,
+        "Midnight resets today but preserves the month from cached metadata, even without estimating DeepSeek")
+    let newMonth = try await reader.fetch(home: home, env: [:], now: nextMonth, calendar: calendar, byteBudget: 0).calendarSpend
+    precondition(newMonth[.codex]?.today.usd == 9 && newMonth[.codex]?.monthToDate.usd == 9
+        && newMonth[.glm]?.monthStart == nextMonth
+        && UsageProviderID.allCases.filter { $0 != .codex }.allSatisfy {
+            newMonth[$0]?.today.usd == nil && newMonth[$0]?.monthToDate.usd == nil
+        }, "The next month must not show old spend or synthesize zero for sources without matching recorded amounts")
+    let rewound = try await reader.fetch(home: home, env: [:], now: monthStart.addingTimeInterval(-1), calendar: calendar).calendarSpend
+    precondition(rewound[.codex]?.monthToDate.usd == 8 && rewound[.glm]?.monthToDate.usd == 90,
+                 "Moving to an earlier month invalidates the pared cache")
+    try FileManager.default.removeItem(at: calendarClone)
+    try FileManager.default.removeItem(at: file)
+
     let empty = try await load()
     precondition(empty.total.usd == nil && empty.today.usd == nil && !empty.incomplete && empty.discoveredFiles == 0,
                  "No logs is distinguishable from missing prices, and never $0")
@@ -211,6 +275,12 @@ func piLocalSpendChecks(_ root: URL) async throws {
     spend = try await load()
     precondition(spend.total.usd == 2 && spend.incomplete, "Oversized file is skipped and never presented as full coverage")
     try FileManager.default.removeItem(at: oversized)
+    var longLine = row("crosses-chunks", today, 3)
+    longLine["ignored"] = String(repeating: "x", count: 140_000)
+    try save([longLine, row("after-long-line", today, 2)], tail: "\n\n")
+    spend = try await load()
+    precondition(spend.total.usd == 5 && spend.total.records == 2 && !spend.incomplete,
+                 "A valid line spanning multiple chunks and following short lines are counted exactly once")
     try save([row("new", today, 2)], tail: String(repeating: "x", count: PiLocalSpend.maxLineBytes + 1) + "\n")
     spend = try await load()
     precondition(spend.total.usd == 2 && spend.incomplete, "Oversized/malformed line doesn't discard valid costs or allocate unbounded buffers")
@@ -244,7 +314,10 @@ func piLocalSpendChecks(_ root: URL) async throws {
     try FileManager.default.removeItem(at: pending)
     let custom = home.appendingPathComponent("custom-sessions")
     try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
-    try save([row("custom", today, 7)], at: custom.appendingPathComponent("custom.jsonl"))
+    let customFile = custom.appendingPathComponent("custom.jsonl")
+    try save([row("custom", today, 7), row("custom-gpt", today, 2, model: "gpt-6.2-sol"),
+              row("custom-glm", today, 4, model: "glm-5.3"),
+              row("custom-ollama", today, 1, model: "llama3", provider: "ollama")], at: customFile)
     try Data(#"{"sessionDir":"~/custom-sessions"}"#.utf8).write(to: agent.appendingPathComponent("settings.json"))
     spend = try await load()
     precondition(spend.total.usd == 7, "Existing Pi sessionDir setting wins over the default")
@@ -264,25 +337,43 @@ func piLocalSpendChecks(_ root: URL) async throws {
 
     let storeDir = root.appendingPathComponent("local-spend-store")
     try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
-    var settings = UsageBarSettings(); settings.monitoringEnabled = true; settings.providers = [.deepseek]
+    var settings = UsageBarSettings(); settings.monitoringEnabled = true; settings.providers = [.deepseek, .codex, .glm, .ollama]
     let settingsObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings))
-    let document: [String: Any] = ["version": 1, "settings": settingsObject,
-        "retryAfter": ["deepseek": Date().addingTimeInterval(86_400).timeIntervalSinceReferenceDate]]
+    let retry = now.addingTimeInterval(86_400).timeIntervalSinceReferenceDate
+    let retryAfter = Dictionary(uniqueKeysWithValues: settings.providers.map { ($0.rawValue, retry) })
+    let document: [String: Any] = ["version": 1, "settings": settingsObject, "retryAfter": retryAfter]
     try JSONSerialization.data(withJSONObject: document).write(to: storeDir.appendingPathComponent("usage-monitor.json"))
-    let counter = LocalReadCount()
-    let store = UsageMonitorStore(directory: storeDir, read: { provider in
+    let counter = LocalReadCount(), calendarCounter = LocalReadCount()
+    let store = UsageMonitorStore(directory: storeDir, pollingNow: { now }, readCalendarSpend: {
+        await calendarCounter.increment()
+        return try await reader.fetch(home: home, env: [:], now: now, calendar: calendar, includeDeepSeek: false).calendarSpend
+    }, read: { provider in
+        precondition(provider == .deepseek, "Account quota requests remain in backoff")
         await counter.increment()
-        return try await UsageTransport.fetch(provider, home: home, env: [:])
+        return try await reader.fetch(home: home, env: [:], now: now, calendar: calendar)
     })
     store.start()
     while store.isRefreshing { try await Task.sleep(for: .milliseconds(10)) }
-    let calls = await counter.value
-    precondition(calls == 1 && store.readings.first?.localSpend?.total.usd == 7, "Legacy shared-balance 429 cannot block local costs")
+    let calls = await counter.value, calendarCalls = await calendarCounter.value
+    precondition(calls == 1 && calendarCalls == 0 && store.readings.first?.localSpend?.total.usd == 7,
+                 "Legacy DeepSeek backoff is ignored, and one scan feeds all selected cards")
+    precondition(store.readings.map { $0.calendarSpend?.today.usd } == [7, 2, 4, 1]
+        && store.readings.dropFirst().allSatisfy { $0.status == .rateLimited },
+        "Quota backoff does not suppress independent costs from the shared scan")
+    try save([row("custom-new-ollama", today, 6, model: "llama3", provider: "ollama")], at: customFile)
+    store.updateSettings { $0.providers = [.ollama] }
+    for _ in 0..<100 where store.readings.first?.calendarSpend?.today.usd != 6 {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let standaloneCalls = await calendarCounter.value
+    precondition(standaloneCalls == 1 && store.readings.first?.calendarSpend?.today.usd == 6,
+                 "Selecting only Ollama still refreshes local spend while quota is blocked")
     store.updateSettings { $0.monitoringEnabled = false }
-    store.refresh(.deepseek)
+    store.refresh(.ollama)
     try await Task.sleep(for: .milliseconds(20))
-    let disabledCalls = await counter.value
-    precondition(disabledCalls == calls && store.readings.first?.status == .disabled, "Local scan obeys opt-in and never keeps an active disabled reading")
+    let disabledCalls = await calendarCounter.value
+    precondition(disabledCalls == standaloneCalls && store.readings.first?.status == .disabled && store.readings.first?.calendarSpend == nil,
+                 "Turning monitoring off stops local scans and clears the displayed costs")
     await store.stop()
-    print("PASS: isolated Pi local spend, cc-switch reference-price goldens, gateway/actual-model rates, pricing diagnostics, fork dedup, Decimal, rolling 7/30-day and DST/today boundaries, mutations, scan progress, limits, cancellation, no authentication and legacy-backoff bypass.")
+    print("PASS: All six Pi cost ledgers, local day/month, absent prices, shared refresh, CC Switch prices, routes, coverage, forks, DST, rolling windows, mutations, cancellation and backoff.")
 }

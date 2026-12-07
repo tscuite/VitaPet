@@ -7,6 +7,7 @@ import Persistence
 import PluginRuntime
 import RenderEngine
 import SecurityLayer
+import CoreGraphics
 import CoreLocation
 import UniformTypeIdentifiers
 
@@ -36,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardMonitor: ClipboardMonitor!
     private var fsEventsMonitor: FSEventsMonitor!
     private var keyboardMonitor: KeyboardMonitor!
+    private let typingActivityMonitor = TypingActivityMonitor()
+    private let mouseActivityMonitor = MouseActivityMonitor()
+    private static let typingCompanionKey = "typingCompanionEnabled"
+    /// Coats used to be a global setting; pets saved before per-pet skins still fall back to it.
     private var webhookServer: WebhookServer?
     private var sitReminderTimer: TimerSource!
     private var eventSubscriptionID: UUID?
@@ -177,6 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            PermissionGate.requestPermission(.accessibility)
+        }
         bootstrapTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.bootstrap()
@@ -184,13 +192,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncCompanionInputMonitors()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationInProgress else { return .terminateLater }
         terminationInProgress = true
+        syncCompanionInputMonitors()
         Task { @MainActor in
             let canTerminate = await orderlyShutdown()
             if !canTerminate {
                 terminationInProgress = false
+                syncCompanionInputMonitors()
                 usageBarController?.start()
             }
             NSApp.reply(toApplicationShouldTerminate: canTerminate)
@@ -837,6 +851,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             NSLog("[VitaPet] Failed to install built-in sprite packs: %@", error.localizedDescription)
         }
+        // Runs after the built-in packs land: the six coat packs must exist before a pet points at one.
+        migrateLegacyCatPackIfNeeded()
         #if DEBUG
         let pluginLoader = PluginLoader(developerMode: true)
         #else
@@ -1253,7 +1269,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         hobbies: $0.hobbies,
                         customLanguage: $0.customLanguage,
                         soundEnabled: $0.soundEnabled,
-                        soundVolume: $0.soundVolume
+                        soundVolume: $0.soundVolume,
+                        keyboardLayout: $0.keyboardLayout,
+                        keyboardFacing: $0.keyboardFacing,
+                        headset: $0.headset,
+                        collar: $0.collar
                     )
                 }
             },
@@ -1335,6 +1355,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } catch {
                     AppLogger.error("Failed to update pet custom language: \(error.localizedDescription)")
                     return error.localizedDescription
+                }
+            },
+            onUpdatePetDesk: { [weak self] id, layout, facesCat, headset, collar in
+                guard let self else {
+                    return
+                }
+
+                do {
+                    try self.configManager.update { config in
+                        guard let index = config.pets.firstIndex(where: { $0.id == id }) else {
+                            return
+                        }
+
+                        config.pets[index].keyboardLayout = layout
+                        config.pets[index].keyboardFacing = facesCat ? "cat" : "viewer"
+                        config.pets[index].headset = headset
+                        config.pets[index].collar = collar
+                    }
+                    self.petWindowControllers[id]?.petScene.setDesk(
+                        layout: layout, facesCat: facesCat, headset: headset, collar: collar
+                    )
+                } catch {
+                    AppLogger.error("Failed to update pet desk: \(error.localizedDescription)")
                 }
             },
             onRemovePet: { [weak self] id in
@@ -1560,15 +1603,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let currentParticipants = Set(chatViewModel.currentParticipantIds)
             let effectiveTargetPetIDs = currentParticipants.isEmpty ? targetPetIDs : currentParticipants
 
+            // 本轮请求固定会话：回复期间切换会话，消息、预览和模型会话仍回到发起会话。
+            let requestConversationId = chatViewModel.selectedConversationId
+                ?? self.fallbackConversationId(for: effectiveTargetPetIDs)
+                ?? "default"
+            if chatViewModel.selectedConversationId == nil {
+                chatViewModel.selectConversation(requestConversationId)
+            }
+
             // 用户输入快路径：识别「翻N个跟头/跟斗/筋斗」直接触发，不依赖模型工具调用
             let userSomersaultCount = Self.parseSomersaultCount(from: text)
 
             Task { @MainActor in
-                if chatViewModel.selectedConversationId == nil,
-                   let fallbackConversationId = self.fallbackConversationId(for: effectiveTargetPetIDs) {
-                    chatViewModel.selectConversation(fallbackConversationId)
-                }
-
                 for (id, controller) in self.petWindowControllers where effectiveTargetPetIDs.contains(id) {
                     await controller.handleAnimationTrigger(.userInteract)
                     if let count = userSomersaultCount {
@@ -1577,7 +1623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         controller.showThinkingBubble()
                     }
                 }
-                chatViewModel.addExternalMessage(text)
+                chatViewModel.addExternalMessage(text, to: requestConversationId)
             }
 
             self.externalChatTask?.cancel()
@@ -1585,12 +1631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 defer { self.externalChatTask = nil }
                 do {
-                    let sessionId = await MainActor.run {
-                        if let selectedConversationId = chatViewModel.selectedConversationId {
-                            return selectedConversationId
-                        }
-                        return self.fallbackConversationId(for: effectiveTargetPetIDs) ?? "default"
-                    }
+                    let sessionId = requestConversationId
                     let preparedRequest = try await self.prepareConversationRequest(
                         text: text,
                         targetPetIDs: effectiveTargetPetIDs,
@@ -1636,7 +1677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         for (id, controller) in self.petWindowControllers where effectiveTargetPetIDs.contains(id) {
                                             controller.showAIBubble(displayText)
                                         }
-                                        chatViewModel.addAssistantMessage(displayText, displayThinking: false)
+                                        chatViewModel.addAssistantMessage(displayText, to: requestConversationId, displayThinking: false)
                                     } else {
                                         for (petName, message) in petResponses {
                                             let strippedMessage = ThinkingStripper.strip(message)
@@ -1648,6 +1689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                             }
                                             chatViewModel.addAssistantMessage(
                                                 strippedMessage,
+                                                to: requestConversationId,
                                                 petId: pet?.id,
                                                 petName: petName,
                                                 displayThinking: false
@@ -1661,20 +1703,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     }
                                     chatViewModel.addAssistantMessage(
                                         displayText,
+                                        to: requestConversationId,
                                         petId: targetPet?.id,
                                         petName: targetPet?.name,
                                         displayThinking: false
                                     )
                                 }
 
-                                if let conversationId = chatViewModel.selectedConversationId {
-                                    self.enqueuePersistenceWrite("update conversation preview") { databaseManager in
-                                        try await databaseManager.updateConversationLastMessage(
-                                            id: conversationId,
-                                            message: String(displayText.prefix(50)),
-                                            timestamp: Date()
-                                        )
-                                    }
+                                let conversationId = requestConversationId
+                                self.enqueuePersistenceWrite("update conversation preview") { databaseManager in
+                                    try await databaseManager.updateConversationLastMessage(
+                                        id: conversationId,
+                                        message: String(displayText.prefix(50)),
+                                        timestamp: Date()
+                                    )
                                 }
                             }
                         }
@@ -1709,6 +1751,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chatController: chatController,
             isPetVisible: { [weak self] in self?.isAnyPetVisible ?? false },
             togglePetVisibility: { [weak self] in self?.togglePetVisibility() },
+            petNameForWindow: { [weak self] number in
+                guard let self, let pet = self.petWindowControllers.values.first(where: {
+                    $0.isPetVisible && $0.window?.windowNumber == number
+                }) else { return nil }
+                return self.configManager.config.pets.first { $0.id == pet.petID }?.name
+            },
             currentPetSize: { [weak self] in self?.currentGlobalPetSize ?? 96 },
             currentMoodLevel: { [weak self] in self?.primaryPetController?.currentMoodLevel ?? .normal },
             currentHappiness: { [weak self] in self?.primaryPetController?.currentHappiness ?? 50 },
@@ -1720,6 +1768,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return [] }
                 return self.configManager.config.pets.map { (id: $0.id, name: $0.name) }
             },
+            isPetVisibleForPet: { [weak self] id in self?.petWindowControllers[id]?.isPetVisible ?? false },
+            setPetVisible: { [weak self] id, visible in self?.setPetVisible(id: id, visible: visible) },
             pomodoroMenuState: { [weak self] in
                 guard let self else {
                     return StatusBarController.PomodoroMenuState(
@@ -1764,8 +1814,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             debugListBehaviors: { [weak self] in
                 self?.primaryPetController?.debugListBehaviors() ?? []
-            }
+            },
+            inputAwarenessEnabled: { [weak self] in self?.typingCompanionEnabled ?? false },
+            setInputAwarenessEnabled: { [weak self] enabled in self?.setTypingCompanionEnabledFromMenu(enabled) },
+            requestAccessibility: { PermissionGate.requestPermission(.accessibility) }
         )
+        statusBarController.onInputLockChanged = { [weak self] active in
+            guard let self else { return }
+            self.usageBarController?.setInputGuarded(active)
+            if active {
+                _ = self.petWindowControllers.values.first { $0.setInputGuardWag(true) }
+            } else {
+                for pet in self.petWindowControllers.values { pet.setInputGuardWag(false) }
+            }
+        }
         statusBarController.availableMiniGames = { [weak self] in
             self?.miniGameManager.availableGames().map(\.name) ?? []
         }
@@ -1940,7 +2002,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         })
         calendarMonitor = CalendarMonitor()
-        clipboardMonitor = await ClipboardMonitor()
+        // Privacy default: the pasteboard is never read, so clipboard contents are
+        // neither published on the event bus nor persisted.
         let applicationSupportRoot = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VitaPet", isDirectory: true)
@@ -1981,7 +2044,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await notificationMonitor.start(publishingTo: eventBus)
         await githubMonitor.start(publishingTo: eventBus)
         await calendarMonitor.start(publishingTo: eventBus)
-        await clipboardMonitor.start(publishingTo: eventBus)
         await fsEventsMonitor.start(publishingTo: eventBus)
         await keyboardMonitor.start(publishingTo: eventBus)
         await webhookServer?.start(publishingTo: eventBus)
@@ -2028,6 +2090,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     primaryPetController?.showBubble(fallbackText)
                 }
             }
+        }
+
+        if case let .hotkeyPressed(keyCode, modifiers) = event,
+           KeyboardMonitor.isPauseHotkey(keyCode: keyCode, modifiers: modifiers) {
+            togglePetVisibility()
+            return
         }
 
         if case let .hotkeyPressed(keyCode, modifiers) = event,
@@ -2093,7 +2161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 spritePack: controller.currentSpritePackID,
                 size: Double(controller.currentPetSize),
                 positionX: Double((controller.window?.frame.origin.x ?? 120) + 36),
-                positionY: Double((controller.window?.frame.origin.y ?? 120) + 36)
+                positionY: Double((controller.window?.frame.origin.y ?? 120) + 36),
             )
         } ?? PetIdentity.defaultPet()
 
@@ -2105,7 +2173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 spritePack: basePet.spritePack,
                 size: basePet.size,
                 positionX: basePet.positionX,
-                positionY: basePet.positionY
+                positionY: basePet.positionY,
             )
 
         do {
@@ -2130,6 +2198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         petWindowControllers[id]?.closePet()
         petWindowControllers[id] = nil
+        syncCompanionInputMonitors()
         interactionManager?.unregister(id: id)
 
         do {
@@ -2424,7 +2493,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func warmupSecurityState() async {
-        _ = PermissionGate.checkPermission(.accessibility)
+        // 不再触碰辅助功能（kTCCServiceAccessibility）：VitaPet 不需要控制别的 App，
+        // 而 macOS 27 会把任何跨 App 访问申明成「Accessing all apps」卡片。
         _ = await capabilityManager.status(of: .basePet)
     }
 
@@ -2965,16 +3035,117 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         primaryPetController?.currentPetSize ?? 96
     }
 
+    private func setPetVisible(id: UUID, visible: Bool) {
+        guard let controller = petWindowControllers[id] else { return }
+        if visible {
+            controller.showPet()
+        } else {
+            controller.hidePet()
+        }
+        persistPetVisibility(ids: [id], visible: visible)
+        syncCompanionInputMonitors()
+    }
+
     private func togglePetVisibility() {
-        if isAnyPetVisible {
-            for controller in petWindowControllers.values {
+        let show = !isAnyPetVisible
+        for controller in petWindowControllers.values {
+            if show {
+                controller.showPet()
+            } else {
                 controller.hidePet()
             }
-            return
+        }
+        persistPetVisibility(ids: Array(petWindowControllers.keys), visible: show)
+        syncCompanionInputMonitors()
+    }
+
+    /// Visibility has to survive relaunch, otherwise every start puts the hidden pets back on screen.
+    private func persistPetVisibility(ids: [UUID], visible: Bool) {
+        let targets = Set(ids)
+        do {
+            try configManager.update { config in
+                for index in config.pets.indices where targets.contains(config.pets[index].id) {
+                    config.pets[index].visible = visible
+                }
+            }
+        } catch {
+            AppLogger.error("Failed to persist pet visibility: \(error.localizedDescription)")
+        }
+    }
+
+    private var typingCompanionEnabled: Bool {
+        UserDefaults.standard.bool(forKey: Self.typingCompanionKey)
+    }
+
+    /// 2026-12-02: the keyboard cat split into six packs. Rewrite pets that still point at the old
+    /// single pack, using their stored coat (or the legacy global default) to pick the new one.
+    private static let legacyCatPackID = "KuroCatSiamese"
+    private static let legacyCatSkinKey = "siamese3d.skin"
+
+    private func migrateLegacyCatPackIfNeeded() {
+        let skinForPET: (PetIdentity) -> String = { pet in
+            pet.siameseSkin ?? UserDefaults.standard.string(forKey: Self.legacyCatSkinKey) ?? "siamese"
+        }
+        let pending = configManager.config.pets.filter { $0.spritePack == Self.legacyCatPackID }
+        guard !pending.isEmpty else { return }
+
+        do {
+            try configManager.update { config in
+                for index in config.pets.indices where config.pets[index].spritePack == Self.legacyCatPackID {
+                    let coat = skinForPET(config.pets[index])
+                    let packID = SpritePackLoader.catPackCoats.first { $0.value == coat }?.key
+                    config.pets[index].spritePack = packID ?? "CatSiamese"
+                }
+            }
+            AppLogger.info("Migrated \(pending.count) pet(s) from \(Self.legacyCatPackID) to a coat pack")
+        } catch {
+            AppLogger.error("Failed to migrate the legacy cat pack: \(error.localizedDescription)")
+        }
+    }
+
+    private func setTypingCompanionEnabledFromMenu(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: Self.typingCompanionKey)
+        if enabled, !CGPreflightListenEventAccess(), !CGRequestListenEventAccess(),
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+        syncCompanionInputMonitors()
+    }
+
+    private func syncCompanionInputMonitors() {
+        let allowed = !terminationInProgress && !miniGameManager.isPlaying && !desktopAwareness.pausesCompanions
+        if allowed, typingCompanionEnabled, isAnyPetVisible {
+            typingActivityMonitor.start { [weak self] keyCode in
+                guard let self, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+                for controller in self.petWindowControllers.values {
+                    controller.reactToTyping(keyCode: keyCode)
+                }
+            } onSecureInput: { [weak self] secure in
+                guard let self else { return }
+                for controller in self.petWindowControllers.values {
+                    controller.reactToSecureInput(secure)
+                }
+            } onRelease: { [weak self] keyCode in
+                guard let self else { return }
+                for controller in self.petWindowControllers.values {
+                    controller.reactToTypingRelease(keyCode: keyCode)
+                }
+            }
+        } else {
+            typingActivityMonitor.stop()
+            petWindowControllers.values.forEach { $0.petScene.stopTypingReaction() }
         }
 
-        for controller in petWindowControllers.values {
-            controller.showPet()
+        if allowed, typingCompanionEnabled, petWindowControllers.values.contains(where: \.hasVisibleMouseCompanion) {
+            mouseActivityMonitor.start { [weak self] position, action in
+                guard let self else { return }
+                for controller in self.petWindowControllers.values {
+                    controller.reactToPointer(at: position, action: action)
+                }
+            }
+        } else {
+            mouseActivityMonitor.stop()
+            petWindowControllers.values.forEach { $0.petScene.stopPointerReaction() }
         }
     }
 
@@ -3097,13 +3268,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         controller.behaviorWeightMultipliers = timeWeatherController.currentBehaviorMultipliers
+        controller.onAppearanceChanged = { [weak self] in self?.syncCompanionInputMonitors() }
+        if pet.keyboardLayout != nil || pet.keyboardFacing != nil || pet.headset != nil || pet.collar != nil {
+            controller.petScene.setDesk(
+                layout: pet.keyboardLayout ?? (pet.spritePack == SpritePackLoader.kimiCatPackID ? "compact" : "full"),
+                facesCat: (pet.keyboardFacing ?? "cat") == "cat",
+                headset: pet.headset ?? (pet.spritePack == SpritePackLoader.kimiCatPackID),
+                collar: pet.collar ?? "none"
+            )
+        }
         petWindowControllers[pet.id] = controller
         interactionManager?.register(id: pet.id, controller: controller)
         controller.setOtherPetPositionsProvider { [weak self, petId = pet.id] in
             self?.interactionManager?.otherPetPositions(excluding: petId) ?? []
         }
-        controller.showPet()
+        if pet.visible == false {
+            controller.hidePet()
+        } else {
+            controller.showPet()
+        }
         controller.petScene.playAnimation(for: .idle)
+        syncCompanionInputMonitors()
         statusBarController.refreshMoodTooltip()
     }
 
@@ -3285,6 +3470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setMiniGameSystemsPaused(_ paused: Bool) {
+        syncCompanionInputMonitors()
         if paused {
             desktopAwareness.clearDesktopBehavior()
             enqueueTimerSourceToggle(stopOnly: true)

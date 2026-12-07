@@ -57,17 +57,6 @@ struct CodexParityChecks {
             try windows(Data(json.utf8))
             try windows(Data(json.utf8), extras: false)
         }
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        for data in [try fixture("profile"), Data("{}".utf8), Data(#"{"stats":{"daily_usage_buckets":[{"start_date":"2026-05-28","tokens":0}]}}"#.utf8)] {
-            let a = try CodeNotchReference.CodexUsage.profileUsage(from: data)
-            let b = try UsageMonitor.CodexUsage.profileUsage(from: data)
-            let sameStatistics = try encoder.encode(a) == encoder.encode(b)
-            let sameBuckets = try encoder.encode(a.last30Days(now: now, calendar: calendar)) == encoder.encode(b.last30Days(now: now, calendar: calendar))
-            precondition(sameStatistics, "All account statistics")
-            precondition(sameBuckets, "30-day chart")
-            precondition(a.usageToday(now: now, calendar: calendar) == b.usageToday(now: now, calendar: calendar), "Today: missing is pending, present zero is zero")
-            precondition(a.usageInLast30Days(now: now, calendar: calendar) == b.usageInLast30Days(now: now, calendar: calendar), "30-day total")
-        }
         for data in [try fixture("resets"), Data("{}".utf8), Data("[]".utf8)] {
             let a = try CodeNotchReference.CodexUsage.resetCredits(from: data).unexpired(at: now)
             let b = try UsageMonitor.CodexUsage.resetCredits(from: data).unexpired(at: now)
@@ -130,11 +119,7 @@ struct CodexParityChecks {
         precondition(UsageRefreshSchedule.tickInterval == 15 && UsageRefreshSchedule.staleAfter == 900
             && UsageRefreshSchedule.onLookInterval == 15 && UsageRefreshSchedule.deadline == 60, "Shipped upstream defaults")
         print("PASS: \(schedules) same-input scheduling/event/reset decisions and 24 activity-tail cases agree with CodeNotch 1.20.0.")
-        precondition(UsageTokenFormat.tokens(123456789) == "123.5M")
-        precondition(UsageTokenFormat.tokens(12500) == "12K") // Original printf rounding, not a replacement formatter.
-        precondition(UsageTokenFormat.duration(seconds: 3671) == "1h 1m")
-        precondition(UsageTokenFormat.days(14) == "14d")
-        print("PASS: \(comparisons) same-response window comparisons against CodeNotch 1.20.0 / 6e8b0f8; token statistics/30-day chart, resets, percentages, usage pace and reset text agree.")
+        print("PASS: \(comparisons) same-response window comparisons against CodeNotch 1.20.0 / 6e8b0f8; resets, percentages, usage pace and reset text agree.")
         if ProcessInfo.processInfo.environment["VITAPET_VERIFY_LIVE_CODEX"] == "1" {
             do { try await liveCodexCheck() }
             catch {
@@ -179,24 +164,13 @@ struct CodexParityChecks {
                 && x.summary == UsageTooltipCopy.summary(y), "Same live response values/reset/display")
         }
         precondition(b.plan == CodeNotchReference.CodexUsage.plan(from: usage), "Live plan")
-        var profileRequest = context.request
-        profileRequest.url = URL(string: "https://chatgpt.com/backend-api/wham/profiles/me")!
-        let profile = try? await UsageTransport.data(profileRequest, provider: .codex, session: session)
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        var profileCompared = false, resetsCompared = false
-        if let profile {
-            let a = try CodeNotchReference.CodexUsage.profileUsage(from: profile)
-            let b = try UsageMonitor.CodexUsage.profileUsage(from: profile)
-            let equal = try encoder.encode(a) == encoder.encode(b)
-            precondition(equal, "Live account statistics and chart buckets")
-            profileCompared = true
-        }
+        var resetsCompared = false
         if let data = await resetData {
             let a = try CodeNotchReference.CodexUsage.resetCredits(from: data)
             let b = try UsageMonitor.CodexUsage.resetCredits(from: data)
             precondition(a.availableCount == b.availableCount && a.nextExpiry == b.nextExpiry, "Live unused resets")
             resetsCompared = true
         }
-        print("PASS: live selected Codex account, \(a.count) quota windows match upstream; profile compared=\(profileCompared), resets compared=\(resetsCompared). Raw responses stayed in memory only.")
+        print("PASS: live selected Codex account, \(a.count) quota windows match upstream; resets compared=\(resetsCompared). Raw responses stayed in memory only.")
     }
 }

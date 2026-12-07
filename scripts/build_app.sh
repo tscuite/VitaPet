@@ -148,7 +148,13 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "${APP_DIR}"
+# A stable local self-signed identity keeps the TCC grant across rebuilds; ad-hoc (`-`) signs by
+# CDHash, so every rebuild silently loses Input Monitoring / Accessibility until it is re-granted.
+SIGN_IDENTITY="${VITAPET_SIGN_IDENTITY:-VitaPet Local Dev}"
+if ! security find-identity -v -p codesigning | grep -qF "${SIGN_IDENTITY}"; then
+  SIGN_IDENTITY="-"
+fi
+codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}"
 codesign --verify --deep --strict "${APP_DIR}"
 
 echo "==> Built ${APP_DIR}"
@@ -164,10 +170,9 @@ if [ "${INSTALL:-1}" = "1" ]; then
         *) echo "Refusing to replace the app while a development/other instance is running (PID $pid)." >&2; exit 1 ;;
       esac
     done
-    echo "==> Asking ${APP_NAME} to quit normally (up to 60s for persistence)"
+    echo "==> Signaling ${APP_NAME} to quit (SIGTERM, up to 60s for persistence)"
     deadline=$(( $(date +%s) + 60 ))
-    osascript -e 'with timeout of 60 seconds' \
-      -e "tell application id \"${BUNDLE_ID}\" to quit" -e 'end timeout' || exit 1
+    kill -TERM $(pgrep -x "${BIN_NAME}") || exit 1
     while pgrep -x "${BIN_NAME}" >/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
       sleep 1
     done

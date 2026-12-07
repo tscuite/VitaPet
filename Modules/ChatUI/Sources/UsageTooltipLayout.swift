@@ -23,14 +23,7 @@ enum UsageTooltipLayout {
     static let statusDotGap = px(11)
     static let hairline = px(2.5)
     static let codexUsageTop = px(20)
-    static let codexMetricTop = px(14)
-    static let codexMetricRowGap = px(8)
-    static let codexMetricRowHeight = px(40)
-    static let codexMetricHeight = 5 * codexMetricRowHeight + 4 * codexMetricRowGap
-    static let codexMetricBottom = px(14)
     static let codexUsageRowGap = px(12)
-    static let codexChartTop = px(15)
-    static let codexChartHeight = px(115)
     static let titleFont = Font.system(size: titleFontSize, weight: .semibold)
     static let bodyFont = Font.system(size: bodyFontSize, weight: .regular)
     @MainActor static let cardBodyFont = NSFont.systemFont(ofSize: bodyFontSize, weight: .regular)
@@ -50,8 +43,8 @@ enum UsageTooltipLayout {
         return CGFloat(max(1, Int((bounds.height / cardBodyLineHeight).rounded(.up)))) * cardBodyLineHeight
     }
 
-    /// Original cardHeight branches for Codex: plan, windows/groups, resets, account statistics.
-    @MainActor static func height(reading: UsageReading, now: Date, statusMessage: String?, extraNotes: [String] = []) -> CGFloat {
+    /// Original cardHeight branches for the quota and reset rows, plus local costs.
+    @MainActor static func height(reading: UsageReading, now: Date, statusMessage: String?, costRowCount: Int) -> CGFloat {
         let header = max(UsageNotchLayout.glyphSize, cardTitleLineHeight)
             + (reading.plan == nil ? 0 : cardBodyLineHeight)
         var height = 2 * cardPadding + header
@@ -70,15 +63,9 @@ enum UsageTooltipLayout {
         if let credits = reading.resetCredits?.unexpired(at: now), credits.availableCount > 0 {
             height += codexUsageTop + hairline + codexResetCreditsHeight
         }
-        if reading.tokenUsage != nil {
-            height += codexUsageTop + hairline + blockSpacing
-                + codexMetricTop + codexMetricHeight + codexMetricBottom + hairline
-                + 2 * cardBodyLineHeight + codexUsageRowGap + codexChartTop + codexChartHeight
-        }
-        if !extraNotes.isEmpty {
-            height += headerToBlock
-                + extraNotes.reduce(0) { $0 + bodyTextHeight($1) }
-                + CGFloat(extraNotes.count - 1) * px(6)
+        if costRowCount > 0 {
+            height += codexUsageTop + hairline + blockSpacing + CGFloat(costRowCount) * cardBodyLineHeight
+                + CGFloat(costRowCount - 1) * codexUsageRowGap
         }
         return height
     }

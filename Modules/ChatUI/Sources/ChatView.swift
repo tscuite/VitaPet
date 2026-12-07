@@ -3,6 +3,67 @@ import Foundation
 import Localization
 import SwiftUI
 
+/// AppKit-level plain-Return interception for the chat input: NSEvent local
+/// monitors run before any responder (including the field editor), so this works
+/// on every supported macOS version; only consumes when the action says it sent.
+private struct PlainReturnCatcher: NSViewRepresentable {
+    let action: @MainActor (NSTextView) -> Bool
+
+    func makeNSView(context: Context) -> CatcherView {
+        CatcherView(action: action)
+    }
+
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.action = action
+    }
+
+    final class CatcherView: NSView {
+        var action: @MainActor (NSTextView) -> Bool
+        private var monitor: Any?
+
+        init(action: @escaping @MainActor (NSTextView) -> Bool) {
+            self.action = action
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        private func install() {
+            guard monitor == nil, window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self,
+                      event.charactersIgnoringModifiers == "\r",
+                      event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+                      event.window === self.window,
+                      let textView = event.window?.firstResponder as? NSTextView,
+                      !textView.hasMarkedText() else {
+                    return event
+                }
+                return self.action(textView) ? nil : event
+            }
+        }
+
+        private func uninstall() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            uninstall()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            install()
+        }
+
+        isolated deinit {
+            uninstall()
+        }
+    }
+}
+
 @MainActor
 public struct ChatView: View {
     @Bindable var viewModel: ChatViewModel
@@ -91,6 +152,18 @@ public struct ChatView: View {
                     viewModel.sendMessage()
                     return .handled
                 }
+                .background(
+                    // On macOS 14/15 the vertical TextField's field editor swallows
+                    // plain Return before onKeyPress; catch it at the NSEvent layer.
+                    PlainReturnCatcher { textView in
+                        guard textView.string == viewModel.inputText,
+                              !viewModel.isCurrentConversationStreaming,
+                              !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        else { return false }
+                        viewModel.sendMessage()
+                        return true
+                    }
+                )
 
             Button {
                 if viewModel.isCurrentConversationStreaming {

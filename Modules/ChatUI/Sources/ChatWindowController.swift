@@ -76,6 +76,7 @@ public final class ChatWindowController: NSWindowController {
     private var onUpdatePet: @MainActor (UUID, String, String, Double, String, String, String, String) -> Void = { _, _, _, _, _, _, _, _ in }
     private var onUpdatePetSound: @MainActor (UUID, Bool?, Float?) -> Void = { _, _, _ in }
     private var onUpdatePetLanguage: @MainActor (UUID, [String: [String]]?) -> String? = { _, _ in nil }
+    private var onUpdatePetDesk: @MainActor (UUID, String, Bool, Bool, String) -> Void = { _, _, _, _, _ in }
     private var onRemovePet: @MainActor (UUID) -> Void = { _ in }
     private var onAddPet: @MainActor () -> Void = {}
     private var canAddMorePets: @MainActor () -> Bool = { true }
@@ -282,6 +283,7 @@ public final class ChatWindowController: NSWindowController {
                     onUpdatePet: onUpdatePet,
                     onUpdatePetSound: onUpdatePetSound,
                     onUpdatePetLanguage: onUpdatePetLanguage,
+                    onUpdatePetDesk: onUpdatePetDesk,
                     onRemovePet: onRemovePet,
                     onAddPet: onAddPet,
                     canAddMorePets: canAddMorePets(),
@@ -504,6 +506,7 @@ public final class ChatWindowController: NSWindowController {
         onUpdatePet: @escaping @MainActor (UUID, String, String, Double, String, String, String, String) -> Void,
         onUpdatePetSound: @escaping @MainActor (UUID, Bool?, Float?) -> Void = { _, _, _ in },
         onUpdatePetLanguage: @escaping @MainActor (UUID, [String: [String]]?) -> String? = { _, _ in nil },
+        onUpdatePetDesk: @escaping @MainActor (UUID, String, Bool, Bool, String) -> Void = { _, _, _, _, _ in },
         onRemovePet: @escaping @MainActor (UUID) -> Void,
         onAddPet: @escaping @MainActor () -> Void,
         canAddMorePets: @escaping @MainActor () -> Bool
@@ -512,6 +515,7 @@ public final class ChatWindowController: NSWindowController {
         self.onUpdatePet = onUpdatePet
         self.onUpdatePetSound = onUpdatePetSound
         self.onUpdatePetLanguage = onUpdatePetLanguage
+        self.onUpdatePetDesk = onUpdatePetDesk
         self.onRemovePet = onRemovePet
         self.onAddPet = onAddPet
         self.canAddMorePets = canAddMorePets

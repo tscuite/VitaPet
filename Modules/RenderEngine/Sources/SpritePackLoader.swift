@@ -13,8 +13,28 @@ public struct SpritePackInfo: Identifiable, Hashable, Sendable {
 }
 
 public struct SpritePackLoader: Sendable {
+    /// The keyboard cat ships as six independent packs, one per coat. The rig is shared: the .scn
+    /// files live in Resources/Siamese3D/Cats and each pack only names the coat it renders.
+    public static let catPackCoats: [String: String] = [
+        "CatSiamese": "siamese",
+        "CatBlack": "black",
+        "CatRagdoll": "ragdoll",
+        "CatOrangeTabby": "orange-tabby",
+        "CatCalico": "calico",
+        "CatTuxedo": "tuxedo",
+    ]
+    /// Same cat rig, with KimiCat's pink keyboard and black mouse.
+    public static let kimiCatPackID = "KimiCat"
+    /// The nine-pose Blenheim spaniel the user drew for the desktop pet.
+    public static let cavalierPosesPackID = "CavalierPoses"
+
     /// 内置精灵包 ID 列表（不含 "default"，default 已被 PixelCat 替代）
-    public static let builtInPackIDs: Set<String> = ["PixelCat", "PixelDog", "PixelFox"]
+    public static let builtInPackIDList: [String] = [
+        "PixelCat", "PixelFox", cavalierPosesPackID, kimiCatPackID
+    ] + catPackCoats.keys.sorted()
+    public static let builtInPackIDs: Set<String> = Set(builtInPackIDList)
+    /// 外观列表的固定排头；不在表里的内置包按 ID 排在后面。
+    public static let builtInPackOrder: [String] = ["PixelCat", "PixelFox", cavalierPosesPackID]
 
     public static func loadManifest(from directory: URL) throws -> SpriteManifest {
         let manifestURL = directory.appendingPathComponent("manifest.json")
@@ -99,9 +119,14 @@ public struct SpritePackLoader: Sendable {
                 )
             }
 
-            // 内置包排前面，自定义包按名称排序
+            // 内置包排前面：先按固定顺序（猫、狐、查理王），其余内置包按 ID，最后是自定义包。
             let builtIn = packs.filter { builtInPackIDs.contains($0.id) }
-                .sorted { lhs, rhs in lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending }
+                .sorted { lhs, rhs in
+                    let left = Self.builtInPackOrder.firstIndex(of: lhs.id) ?? Self.builtInPackOrder.count
+                    let right = Self.builtInPackOrder.firstIndex(of: rhs.id) ?? Self.builtInPackOrder.count
+                    if left != right { return left < right }
+                    return lhs.id < rhs.id
+                }
             let custom = packs.filter { !builtInPackIDs.contains($0.id) }
                 .sorted { lhs, rhs in lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending }
             discoveredPacks = builtIn + custom
