@@ -121,7 +121,7 @@ enum UsageCredentials {
             let context = try codexRequest(home: home)
             guard !context.isExpired else { throw UsageFailure.credentialExpired }
             return context.request
-        case .claude, .deepseek:
+        case .claude, .deepseek, .minimax:
             // Their existing sources required Keychain. Do not probe or replace them with a new secret source.
             throw UsageFailure.notConnected
         case .ollama:

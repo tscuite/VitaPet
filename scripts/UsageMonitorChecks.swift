@@ -166,6 +166,31 @@ private struct UsageMonitorChecks {
         check(ollamaSpend.headline?.id == "spend" && ollamaSpend.headline?.usedFraction == 0.425, "Ollama spend aggregates map to the fixed US$100 budget")
         let zeroSpend = try parsed(.ollama, #"{"range":"30d","totals":{"usage_usd":0}}"#)
         check(zeroSpend.headline?.title == "Last 30 days" && zeroSpend.headline?.usedFraction == 0, "Ollama spend zero stays a real zero")
+        let minimax = try parsed(.minimax, #"{"base_resp":{"status_code":0,"status_msg":"success"},"model_remains":[{"model_name":"general","start_time":1780000000000,"end_time":1780018000000,"remains_time":17711621,"current_interval_total_count":0,"current_interval_usage_count":0,"current_interval_status":1,"current_interval_remaining_percent":99,"current_weekly_status":1,"current_weekly_remaining_percent":40,"weekly_start_time":1779990000000,"weekly_end_time":1780594800000,"weekly_remains_time":604389768}]}"#)
+        check(minimax.limits.map(\.id) == ["session", "weekly"] && minimax.headlineID == "weekly"
+            && minimax.limits[0].usedFraction == 0.01 && minimax.headline?.usedFraction == 0.6
+            && minimax.headline?.resetsAt == Date(timeIntervalSince1970: 1_780_594_800),
+              "MiniMax Token Plan remaining percents become used fractions; the ring leads with the weekly quota")
+        let uncappedWeekly = try parsed(.minimax, #"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"general","current_interval_status":1,"current_interval_remaining_percent":20,"current_weekly_status":3,"current_weekly_remaining_percent":100}]}"#)
+        check(uncappedWeekly.limits.map(\.id) == ["session", "weekly"] && uncappedWeekly.headlineID == "session"
+            && uncappedWeekly.headline?.usedFraction == 0.8, "An uncapped MiniMax weekly lane keeps the 5h window on the ring")
+        let codingPlan = try parsed(.minimax, #"{"base_resp":{"status_code":0},"current_subscribe_title":"Max","model_remains":[{"current_interval_total_count":1000,"current_interval_usage_count":250,"start_time":1780000000000,"end_time":1780018000000},{"model_name":"video","current_interval_status":3,"current_interval_total_count":0,"current_interval_usage_count":0,"current_interval_remaining_percent":100}]}"#)
+        check(codingPlan.plan == "Max" && codingPlan.limits.count == 1 && codingPlan.headline?.usedFraction == 0.75
+            && codingPlan.headline?.duration == 18000, "MiniMax Coding Plan counts, plan title and skipped placeholder lane")
+        do {
+            _ = try parsed(.minimax, #"{"base_resp":{"status_code":1004,"status_msg":"cookie is missing"}}"#)
+            preconditionFailure("MiniMax 1004 envelope must throw")
+        } catch let failure as UsageFailure {
+            guard case .notConnected = failure else { preconditionFailure("MiniMax 1004 reads as signed out") }
+        }
+        do {
+            _ = try parsed(.minimax, #"{"base_resp":{"status_code":2045,"status_msg":"overloaded"}}"#)
+            preconditionFailure("MiniMax overloaded envelope must throw")
+        } catch let failure as UsageFailure {
+            guard case .rateLimited = failure else { preconditionFailure("MiniMax 2045 reads as throttled") }
+        }
+        rejects({ _ = try parsed(.minimax, #"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"video","current_interval_status":3,"current_interval_total_count":0,"current_interval_usage_count":0,"current_interval_remaining_percent":100}]}"#) },
+                "A MiniMax video placeholder lane is not a quota")
         rejects({ _ = try parsed(.deepseek, #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"12.34"}]}"#) }, "Shared DeepSeek balance is no longer a usage reading")
         for (provider, json) in [(UsageProviderID.codex, "{}"), (.ollama, #"{"limits":{"monthly":{"usage":true}}}"#),
                                   (.ollama, #"{"totals":{"usage_usd":"x"}}"#),
@@ -323,7 +348,8 @@ private struct UsageMonitorChecks {
             "anthropic": ["type": "oauth", "access": "sk-ant-oat-fixture", "refresh": "never-refresh", "expires": expiry],
             "github-copilot": ["type": "oauth", "access": "inference-only-do-not-use", "refresh": "gho_fixture", "expires": 1],
             "deepseek": ["type": "api_key", "key": "fixture-deepseek"],
-            "ollama": ["type": "api_key", "key": "fixture-ollama"]
+            "ollama": ["type": "api_key", "key": "fixture-ollama"],
+            "minimax-cn": ["type": "api_key", "key": "fixture-minimax"]
         ]
         let models: [String: Any] = ["providers": ["ollama": ["baseUrl": "https://ollama.com/v1"]]]
         func save(_ value: [String: Any], _ url: URL) throws { try JSONSerialization.data(withJSONObject: value, options: .sortedKeys).write(to: url) }
@@ -337,7 +363,7 @@ private struct UsageMonitorChecks {
         let codexDirectory = home.appendingPathComponent(".codex")
         try FileManager.default.createDirectory(at: codexDirectory, withIntermediateDirectories: true)
         try Data(#"{"tokens":{"access_token":"different-tool-token","account_id":"different-tool-account"}}"#.utf8).write(to: codexDirectory.appendingPathComponent("auth.json"))
-        for (provider, host, token) in [(UsageProviderID.codex, "chatgpt.com", "fixture-codex"), (.claude, "api.anthropic.com", "sk-ant-oat-fixture"), (.copilot, "api.github.com", "gho_fixture"), (.ollama, "ollama.com", "fixture-ollama")] {
+        for (provider, host, token) in [(UsageProviderID.codex, "chatgpt.com", "fixture-codex"), (.claude, "api.anthropic.com", "sk-ant-oat-fixture"), (.copilot, "api.github.com", "gho_fixture"), (.ollama, "ollama.com", "fixture-ollama"), (.minimax, "api.minimaxi.com", "fixture-minimax")] {
             let context = try UsageCredentials.context(provider, home: home, env: [:], now: now)
             check(context.request.url?.host == host && context.request.httpMethod == "GET", "Compatible Pi credential goes only to its fixed official GET endpoint")
             check(context.request.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)" && !context.isExpired, "Read the correct Pi token, including original GitHub OAuth rather than Copilot inference access")

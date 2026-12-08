@@ -1,7 +1,7 @@
 import Foundation
 
 public enum UsageProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
-    case codex, claude, glm, copilot, ollama, deepseek
+    case codex, claude, glm, copilot, ollama, deepseek, minimax
     public var id: String { rawValue }
     public var displayName: String {
         switch self {
@@ -11,13 +11,14 @@ public enum UsageProviderID: String, Codable, CaseIterable, Identifiable, Sendab
         case .copilot: "GitHub Copilot"
         case .ollama: "Ollama"
         case .deepseek: "DeepSeek"
+        case .minimax: "MiniMax"
         }
     }
-    /// Anonymous Google pre-flight gate before usage GETs. GLM (z.ai / open.bigmodel.cn) and
+    /// Anonymous Google pre-flight gate before usage GETs. GLM (z.ai / open.bigmodel.cn), MiniMax and
     /// GitHub Copilot endpoints are reachable without a proxy, so their usage is queried directly
     /// instead of being skipped whenever www.google.com cannot be reached.
     public var requiresGoogleGate: Bool {
-        switch self { case .codex, .claude, .ollama: true; case .glm, .copilot, .deepseek: false }
+        switch self { case .codex, .claude, .ollama: true; case .glm, .copilot, .deepseek, .minimax: false }
     }
 
     public init(from decoder: Decoder) throws {

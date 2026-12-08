@@ -169,11 +169,71 @@ enum UsageParsing {
             } else {
                 throw UsageFailure.invalidResponse
             }
+        case .minimax:
+            // Errors ride under HTTP 200 in base_resp, like GLM's envelope; `data` may wrap the same keys.
+            var payload = root
+            if let wrapped = root["data"] as? [String: Any] { payload.merge(wrapped) { _, wrapped in wrapped } }
+            for envelope in [payload["base_resp"], root["base_resp"]].compactMap({ $0 as? [String: Any] }) {
+                guard let code = number(envelope["status_code"] ?? envelope["code"], allowNegative: true),
+                      code != 0, code != 200 else { continue }
+                if code == 1004 || code == 401 || code == 403 { throw UsageFailure.notConnected }
+                if code == 429 || code == 2045 { throw UsageFailure.rateLimited(now.addingTimeInterval(60)) }
+                throw UsageFailure.invalidResponse
+            }
+            plan = ["current_subscribe_title", "plan_name", "combo_title"]
+                .compactMap { (payload[$0] as? String).flatMap { $0.isEmpty ? nil : $0 } }.first
+            // Video/speech/image lanes are not the coding ring; `general` leads so a placeholder cannot win.
+            func isGeneral(_ lane: [String: Any]) -> Bool { (lane["model_name"] as? String)?.lowercased() == "general" }
+            let lanes = (payload["model_remains"] as? [[String: Any]] ?? []).prefix(20).filter { lane in
+                guard let name = (lane["model_name"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty else { return true }
+                return name == "general" || name == "text generation" || name == "text-generation"
+                    || name.contains("minimax-m") || name.hasPrefix("m2.")
+            }
+            var weeklyUncapped = false, unused = false
+            for lane in lanes.sorted(by: { isGeneral($0) && !isGeneral($1) }) {
+                limits = [minimaxWindow(lane, weekly: false, now: now, uncapped: &unused),
+                          minimaxWindow(lane, weekly: true, now: now, uncapped: &weeklyUncapped)].compactMap { $0 }
+                if !limits.isEmpty { break }
+            }
+            // Some models report no 5h window, so the weekly quota is the one the ring can trust.
+            headlineID = limits.contains { $0.id == "weekly" } && !weeklyUncapped ? "weekly" : "session"
         case .deepseek:
             throw UsageFailure.invalidResponse // Local Pi costs are never derived from a shared account balance.
         }
         guard !limits.isEmpty || detail != nil else { throw UsageFailure.invalidResponse }
         return UsageReading(provider: provider, status: .ready, limits: limits, updatedAt: now,
                             detail: detail, headlineID: headlineID, plan: plan)
+    }
+
+    /// MiniMax remains rows report remaining counts/percents; used is derived (CodeNotch MiniMaxUsage).
+    private static func minimaxWindow(_ lane: [String: Any], weekly: Bool, now: Date, uncapped: inout Bool) -> UsageLimit? {
+        let total = number(lane[weekly ? "current_weekly_total_count" : "current_interval_total_count"])
+        let remaining = number(lane[weekly ? "current_weekly_usage_count" : "current_interval_usage_count"])
+        let remainingPercent = number(lane[weekly ? "current_weekly_remaining_percent" : "current_interval_remaining_percent"])
+        let status = number(lane[weekly ? "current_weekly_status" : "current_interval_status"])
+        func epoch(_ value: Any?) -> Date? { number(value).flatMap { $0 > 1_000_000_000 ? date($0) : nil } }
+        let start = epoch(lane[weekly ? "weekly_start_time" : "start_time"])
+        let end = epoch(lane[weekly ? "weekly_end_time" : "end_time"])
+        let remains = number(lane[weekly ? "weekly_remains_time" : "remains_time"])
+        // Status 3 with zeros and 100% remaining is a schema row, except an unlimited weekly quota.
+        let unlimited = weekly && status == 3 && (remainingPercent ?? 0) >= 100
+        if !unlimited, status == 3, (total ?? 0) == 0, (remaining ?? 0) == 0, (remainingPercent ?? 0) >= 100 { return nil }
+        let id = weekly ? "weekly" : "session"
+        let title = weekly ? "Weekly limit" : "5h limit"
+        var duration: TimeInterval = weekly ? 7 * 86400 : 5 * 3600
+        if let start, let end, end.timeIntervalSince(start) > 0 { duration = end.timeIntervalSince(start) }
+        guard !unlimited else { uncapped = true; return UsageLimit(id: id, title: title, usedFraction: 0, duration: duration) }
+        // A past end is stale; remains_time is a millisecond duration, not an epoch.
+        var resetsAt: Date?
+        if let end, end > now { resetsAt = end }
+        else if let remains, remains > 0 { resetsAt = now.addingTimeInterval(remains / 1000) }
+        let used: Double
+        if let remainingPercent {
+            used = max(0, (100 - remainingPercent) / 100) // A boost can push remaining past 100.
+        } else if let total, total > 0, let remaining {
+            used = max(0, total - remaining) / total
+        } else { return nil }
+        return UsageLimit(id: id, title: title, usedFraction: used, resetsAt: resetsAt, duration: duration)
     }
 }

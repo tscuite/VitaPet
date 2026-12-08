@@ -368,7 +368,7 @@ public final class UsageMonitorStore: ObservableObject {
     /// Deterministic fixture for isolated previews/tests only; never used by start or refresh.
     public static var previewReadings: [UsageReading] {
         let date = Date(timeIntervalSince1970: 1_780_000_000)
-        return zip(UsageProviderID.allCases, [0.38, 0.81, 0.52, 1.0, 0.09, 0.0]).map { id, value in
+        return zip(UsageProviderID.allCases, [0.38, 0.81, 0.52, 1.0, 0.09, 0.0, 0.2]).map { id, value in
             if id == .deepseek {
                 return UsageReading(provider: id, status: .ready, updatedAt: date,
                     localSpend: UsageLocalSpend(today: .init(usd: 1, records: 2, reference: 2),

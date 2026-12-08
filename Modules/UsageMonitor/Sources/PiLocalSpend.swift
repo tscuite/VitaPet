@@ -327,6 +327,8 @@ actor PiLocalSpend {
             .glm
         } else if name == "claude" || name.hasPrefix("claude-") || name.hasPrefix("anthropic.claude-") || name.contains(".anthropic.claude-") {
             .claude
+        } else if name.contains("minimax") {
+            .minimax
         } else { nil }
         let provider = label(message["provider"]) ?? ""
         let service: UsageProviderID? = switch provider.lowercased() {

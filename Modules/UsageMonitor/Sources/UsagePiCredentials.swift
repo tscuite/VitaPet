@@ -30,6 +30,11 @@ enum UsagePiCredentials {
         case .claude: id = "anthropic"; hosts = ["api.anthropic.com"]
         case .copilot: id = "github-copilot"; hosts = ["api.githubcopilot.com", "api.individual.githubcopilot.com", "api.business.githubcopilot.com", "api.enterprise.githubcopilot.com"]
         case .ollama: id = "ollama"; hosts = ["ollama.com"]
+        case .minimax:
+            // Pi's two built-in MiniMax consoles; the China one wins when both keys exist.
+            let china = auth["minimax-cn"] is [String: Any]
+            id = china ? "minimax-cn" : "minimax"
+            hosts = china ? ["api.minimaxi.com"] : ["api.minimax.io"]
         case .glm, .deepseek: return nil
         }
         let models = try objectIfPresent(directory.appendingPathComponent("models.json"))
@@ -93,6 +98,11 @@ enum UsagePiCredentials {
             guard config["baseUrl"] != nil else { throw UsageFailure.incompatiblePiCredential }
             token = try literal(credential == nil ? config["apiKey"] : credential?["key"])
             endpoint = "https://ollama.com/api/usage"
+        case .minimax:
+            guard credential?["type"] as? String == "api_key" else { throw UsageFailure.incompatiblePiCredential }
+            token = try literal(credential?["key"])
+            endpoint = id == "minimax-cn" ? "https://api.minimaxi.com/v1/token_plan/remains"
+                                          : "https://api.minimax.io/v1/token_plan/remains"
         case .glm, .deepseek: return nil
         }
         headers["Authorization"] = "Bearer \(token)"

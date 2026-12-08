@@ -50,6 +50,7 @@ enum UsagePresentation {
         case .copilot: "eyeglasses"
         case .ollama: "hare"
         case .deepseek: "water.waves"
+        case .minimax: "waveform"
         }
     }
 

@@ -46,6 +46,7 @@ struct UsageProviderGlyph: View {
         case .copilot: 1.08 * 0.96
         case .ollama: 1.08 * 0.95
         case .deepseek: 1
+        case .minimax: 1.0 // Upstream's tight 24×24 minimax.svg, like glm.pdf.
         }
     }
 }
