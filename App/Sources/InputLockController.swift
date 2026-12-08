@@ -139,13 +139,30 @@ final class InputLockController {
             return
         }
 
-        // Report activity to powerd without generating any keyboard or mouse events.
-        let declared = IOPMAssertionDeclareUserActivity(
-            "VitaPet keyboard and mouse guard" as CFString, kIOPMUserActiveLocal, &activityAssertion
+        // Hold the display awake without generating input: loginwindow only skips its idle screen
+        // saver while a display-sleep assertion is up, so declaring user activity alone still locks.
+        if activityAssertion == kIOPMNullAssertionID {
+            let created = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "VitaPet keyboard and mouse guard" as CFString,
+                &activityAssertion
+            )
+            guard created == kIOReturnSuccess else {
+                activityAssertion = IOPMAssertionID(kIOPMNullAssertionID)
+                NSLog("[VitaPet] Could not keep the Mac awake during input lock: %d", created)
+                return
+            }
+        }
+        // Re-arm the level too: a lease that lapsed while the app was stalled leaves the assertion
+        // turned off, and re-arming only the timeout is not a documented restore.
+        let armed = IOPMAssertionSetProperty(
+            activityAssertion, kIOPMAssertionLevelKey as CFString, NSNumber(value: kIOPMAssertionLevelOn)
         )
-        let result = declared == kIOReturnSuccess
-            ? IOPMAssertionSetProperty(activityAssertion, kIOPMAssertionTimeoutKey as CFString, NSNumber(value: lease))
-            : declared
+        let leased = IOPMAssertionSetProperty(
+            activityAssertion, kIOPMAssertionTimeoutKey as CFString, NSNumber(value: lease)
+        )
+        let result = armed == kIOReturnSuccess ? leased : armed
         if result != kIOReturnSuccess {
             releaseActivityAssertion()
             NSLog("[VitaPet] Could not keep the Mac awake during input lock: %d", result)
