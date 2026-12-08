@@ -538,6 +538,38 @@ struct RenderEngineChecks {
         let bottomHalf = opaqueSample(from: parked.pixelsHigh / 2, to: parked.pixelsHigh)
         precondition(bottomHalf > 0 && topHalf == 0,
                      "The parked desk must hold the keyboard and mouse but not the cat")
+
+        // While the pointer holds the cat, nothing takes it back to its desk: an app switch or a
+        // stray pose change must not bring the keyboard along.
+        scene.setHeld(true)
+        scene.playAnimation(for: .drag)
+        scene.playAnimation(for: .idle)
+        precondition(key(kVK_ANSI_A).isHidden && root.childNode(withName: "mouse", recursively: false)!.isHidden,
+                     "A held cat must stay off its desk")
+
+        // KuroCat's scruff lift: a dragged cat hangs from the back of its neck with its limbs and
+        // tail out, swings behind the pointer and is back in its seat when released.
+        scene.setScruffed(true)
+        try! await Task.sleep(for: .milliseconds(350))
+        precondition(cat.simdScale.y > 1.05 && !paws[0].isHidden && tail.simdEulerAngles.z < -1.2
+                     && root.childNodes.filter { $0.geometry != nil && !$0.isHidden }.count == 4,
+                     "A dragged cat must hang by the scruff: stretched, paws out, tail down")
+        for _ in 0..<20 {
+            scene.scruffDrag(velocity: CGPoint(x: 900, y: 0))
+            try! await Task.sleep(for: .milliseconds(16))
+        }
+        precondition(abs(cat.simdEulerAngles.z) > 0.05, "The hanging cat must swing behind the pointer")
+        scene.setScruffed(false)
+        precondition(cat.simdScale == SIMD3<Float>(repeating: 1) && tail.simdEulerAngles == .zero && paws[0].isHidden,
+                     "Releasing the cat must put it back in its seat")
+
+        // Dropped away from the desk, the cat sits without its keyboard until it comes home.
+        scene.setAwayFromDesk(true)
+        scene.playAnimation(for: .idle)
+        precondition(scene.isAwayFromDesk && key(kVK_ANSI_A).isHidden && deskReturns == 0,
+                     "A cat dropped away from its desk must sit without the keyboard")
+        scene.setAwayFromDesk(false)
+        precondition(!key(kVK_ANSI_A).isHidden && deskReturns == 1, "Coming home must bring the keyboard back")
         press(kVK_Return)
         precondition(deskReturns > 0, "Coming back to the desk must return the parked copy")
         try! await Task.sleep(for: .milliseconds(120))

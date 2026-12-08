@@ -363,6 +363,9 @@ public final class PetWindowController: NSWindowController {
         scene.onDeskReturned = { [weak self] in
             MainActor.assumeIsolated { self?.collectParkedDesk() }
         }
+        scene.onWantsDesk = { [weak self] in
+            MainActor.assumeIsolated { self?.returnToParkedDesk() }
+        }
         shouldCascadeWindows = false
         window.backgroundColor = .clear
         window.isOpaque = false
@@ -458,6 +461,7 @@ public final class PetWindowController: NSWindowController {
 
         window.alphaValue = 0
         window.orderFrontRegardless()
+        if petScene.isAwayFromDesk { parkedDeskWindow?.orderFrontRegardless() }
         petScene.setRenderingVisible(true)
         applyAnimation(.idle, forceState: false)
 
@@ -551,6 +555,7 @@ public final class PetWindowController: NSWindowController {
         hasDragged = false
         recentDragPositions = []
         scheduleDragLongPressBubble()
+        petScene.setHeld(true)
 
         guard shouldStartDragAnimation else {
             return
@@ -561,12 +566,11 @@ public final class PetWindowController: NSWindowController {
             return
         }
 
+        // Park the desk and take the cat off it before the first drag event, so the keyboard never
+        // rides along for the first frames while the state machine is still answering.
+        applyAnimation(.drag, forceState: false)
         Task {
-            if let state = await stateMachine.handleTrigger(.custom("drag_start"), mood: await petMood.level) {
-                await MainActor.run {
-                    self.applyAnimation(state, forceState: false)
-                }
-            }
+            _ = await stateMachine.handleTrigger(.custom("drag_start"), mood: await petMood.level)
         }
     }
 
@@ -593,6 +597,9 @@ public final class PetWindowController: NSWindowController {
                 y: dragStartWindowOrigin.y + deltaY
             )
         )
+
+        petScene.setScruffed(true)
+        petScene.scruffDrag(velocity: currentDragVelocity() ?? .zero)
 
         recentDragPositions.append(
             (point: currentMouseLocation, time: ProcessInfo.processInfo.systemUptime)
@@ -628,6 +635,9 @@ public final class PetWindowController: NSWindowController {
         let clickLocation = clickStartLocation
         clickStartLocation = nil
         cancelDragLongPressBubble()
+        petScene.setHeld(false)
+        petScene.setScruffed(false)
+        if didDrag { settleDeskAfterDrag() }
 
         dragStartMouseLocation = nil
         dragStartWindowOrigin = nil
@@ -1262,6 +1272,21 @@ public final class PetWindowController: NSWindowController {
         parkedDeskWindow?.orderOut(nil)
     }
 
+    /// The desk stays where the cat was picked up: only a drop back on it takes the cat home.
+    private func settleDeskAfterDrag() {
+        guard let window else { return }
+        let home = parkedDeskWindow?.frame ?? window.frame
+        let reach = home.insetBy(dx: -home.width / 2, dy: -home.height / 2)
+        petScene.setAwayFromDesk(!reach.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)))
+    }
+
+    /// Typing needs the keyboard, so the cat slides back to the desk it left behind.
+    private func returnToParkedDesk() {
+        cancelAutonomousMovement()
+        if let home = parkedDeskWindow?.frame { window?.animator().setFrameOrigin(home.origin) }
+        petScene.setAwayFromDesk(false)
+    }
+
     func showBubble(_ text: String, duration: TimeInterval = 2.0) {
         bubbleDismissWorkItem?.cancel()
         bubbleDismissWorkItem = nil
@@ -1756,6 +1781,8 @@ public final class PetWindowController: NSWindowController {
     }
 
     private func applyAnimation(_ state: AnimationState, forceState: Bool = true) {
+        // The pointer holds the cat: nothing else may re-pose it until it is released.
+        guard dragStartMouseLocation == nil || state == .drag else { return }
         let playbackState = ActionComboPlanner.comboState(for: state) ?? state
         if ActionComboPlanner.plan(for: playbackState) != nil {
             executeActionCombo(playbackState, count: 1, forceState: forceState)

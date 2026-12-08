@@ -125,7 +125,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
     public func reactToTyping(keyCode: UInt16? = nil, restoring state: AnimationState) {
         guard renderingVisible else { return }
         if let livePet {
-            guard livePet.hasDesk else { return }
+            guard livePet.hasDesk, !livePet.isHeld else { return }
+            if livePet.isAwayFromDesk { onWantsDesk?() }
             // Bring the cat back from a special action so the strike lands on a real key.
             if keyCode != nil, livePet.followsSpriteMotion {
                 _ = setLivePose(for: .idle)
@@ -190,6 +191,31 @@ public final class PetScene: SKScene, @unchecked Sendable {
 
     public func stopPointerReaction() {
         livePet?.stopPointer()
+    }
+
+    /// Dragged by the scruff (KuroCat's scruff lift): the live cat hangs from the back of its
+    /// neck while its desk stays parked.
+    public func setScruffed(_ active: Bool) {
+        livePet?.setScruffed(active)
+    }
+
+    /// The pointer went down on (or came off) the cat.
+    public func setHeld(_ held: Bool) {
+        livePet?.setHeld(held)
+    }
+
+    /// The cat was dropped away from its desk and keeps sitting there without the keyboard.
+    public var isAwayFromDesk: Bool { livePet?.isAwayFromDesk == true }
+
+    public func setAwayFromDesk(_ away: Bool) {
+        livePet?.setAwayFromDesk(away)
+    }
+
+    /// Typing while the cat is away: the host brings it back to the desk it left behind.
+    public var onWantsDesk: (() -> Void)?
+
+    public func scruffDrag(velocity: CGPoint) {
+        livePet?.scruffDrag(velocity: velocity)
     }
 
     @discardableResult
@@ -1348,6 +1374,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
     /// Returns false for actions that still need the hidden sprite to drive their motion.
     private func setLivePose(for state: AnimationState?) -> Bool {
         guard let livePet else { return false }
+        // The pointer holds the cat: an app switch, typing or a stray timer must not re-pose it.
+        if livePet.isHeld, state != .drag { return true }
         petNode.isHidden = true
         // shortcut: special actions keep their existing sprite timing until they have 3D poses.
         switch state {

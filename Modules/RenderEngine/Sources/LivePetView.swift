@@ -84,6 +84,7 @@ final class LivePetView: SCNView {
         let arm: SCNNode
         let home: SIMD3<Float>
         let shoulder: SIMD3<Float>
+        let side: Float
         var strike: Strike?
     }
 
@@ -115,6 +116,56 @@ final class LivePetView: SCNView {
     /// Mirror special actions around the model's centre and the camera's axis.
     private let pivot: SIMD3<Float>
     private let viewAxis: SIMD3<Float>
+    /// KuroCat's scruff lift: the pointer holds the back of the neck, the cat hangs from it and swings.
+    private struct Spring {
+        var x: Float = 0
+        var v: Float = 0
+        let hz: Float
+        let damping: Float
+
+        /// KuroCat's Spring1D: 240 Hz substeps of a damped spring.
+        mutating func step(target: Float, dt: Float) {
+            let w = 2 * Float.pi * hz
+            var remaining = dt
+            while remaining > 0 {
+                let h = min(remaining, 1 / 240)
+                v += (w * w * (target - x) - 2 * damping * w * v) * h
+                x += v * h
+                remaining -= h
+            }
+        }
+
+        mutating func kick(_ impulse: Float) { v += impulse }
+    }
+
+    private static let scruffDeform = """
+    #pragma arguments
+    float scruff;
+    #pragma body
+    float belly = 1.0 - smoothstep(0.65, 1.30, _geometry.position.y);
+    float swell = 1.0 - 0.16 * scruff * belly * smoothstep(0.0, 0.25, _geometry.position.y);
+    _geometry.position.x *= swell;
+    _geometry.position.z *= swell;
+    """
+
+    private var scruffed = false
+    /// The pointer is down on the cat: until it is released, nothing takes the cat back to its desk.
+    private(set) var isHeld = false
+    /// The cat was dropped away from its desk: it sits without the keyboard until it comes home.
+    private(set) var isAwayFromDesk = false
+    private var scruffAmount = Spring(hz: 5.0, damping: 0.72)
+    private var scruffSwing = Spring(hz: 3.4, damping: 0.45)
+    private var scruffDragVelX: Float = 0
+    private var scruffStart: TimeInterval = 0
+    private var lastAdvanceAt: TimeInterval?
+    private var spriteMotion = (xScale: Float(1), yScale: Float(1), rotation: Float(0), dx: Float(0), dy: Float(0))
+    /// Back of the neck: KuroCat swings the whole cat from here.
+    private let nape: SIMD3<Float>
+    /// Hind paws re-origined at their own centre, so they can drop and tilt like KuroCat's.
+    private let hindPaws: [(holder: SCNNode, home: SIMD3<Float>)]
+    /// Legs that only show while the cat hangs, from the hip to the dangling foot.
+    private var legs: [(node: SCNNode, hip: SIMD3<Float>)] = []
+    private let bodyMaterials: [SCNMaterial]
 
     var supportsPointer: Bool { mouse != nil }
     var hasDesk: Bool { !caps.isEmpty }
@@ -160,6 +211,21 @@ final class LivePetView: SCNView {
         pawClearance = mitt.map { -Float($0.boundingBox.min.y) * 0.125 } ?? 0
         let box = model.boundingBox
         pivot = [Float(box.min.x + box.max.x) / 2, Float(box.min.y + box.max.y) / 2, Float(box.min.z + box.max.z) / 2]
+        nape = [pivot.x, 1.32, pivot.z]
+        hindPaws = ["hind0", "hind1"].compactMap { name in
+            guard let node = model.childNode(withName: name, recursively: false) else { return nil }
+            let bounds = node.boundingBox
+            let home = SIMD3<Float>(Float(bounds.min.x + bounds.max.x) / 2, Float(bounds.min.y + bounds.max.y) / 2,
+                                    Float(bounds.min.z + bounds.max.z) / 2)
+            let holder = SCNNode()
+            holder.simdPosition = home
+            model.addChildNode(holder)
+            holder.addChildNode(node)
+            node.simdPosition = -home
+            return (holder, home)
+        }
+        bodyMaterials = model.childNode(withName: "body", recursively: false)?.geometry?.materials ?? []
+        for material in bodyMaterials { material.shaderModifiers = [.geometry: Self.scruffDeform] }
         let cameraNode: SCNNode
         if hasDesk {
             let aim: Float = mouse == nil ? 0.045 : -0.06
@@ -219,9 +285,15 @@ final class LivePetView: SCNView {
             scene.rootNode.addChildNode(arm)
             scene.rootNode.addChildNode(hand)
             let paw = Paw(hand: hand, arm: arm, home: [side * 0.246, 0.19, 0.52],
-                          shoulder: [side * 0.46, 0.527, 0.312])
+                          shoulder: [side * 0.46, 0.527, 0.312], side: side)
             paws.append(paw)
             position(paw, at: paw.home)
+        }
+        for paw in hindPaws {
+            let leg = SCNNode(geometry: limb)
+            leg.isHidden = true
+            model.addChildNode(leg)
+            legs.append((leg, [paw.home.x * 0.74, 0.16, paw.home.z]))
         }
     }
 
@@ -265,7 +337,7 @@ final class LivePetView: SCNView {
     /// instead of once per autorepeat.
     @discardableResult
     func press(_ keyCode: UInt16) -> Bool {
-        guard !isHidden, !sleeping, !followsSpriteMotion, let cap = caps[keyCode] else { return false }
+        guard !isHidden, !sleeping, !followsSpriteMotion, !isAwayFromDesk, let cap = caps[keyCode] else { return false }
         let now = CACurrentMediaTime()
         advance(at: now)
         // Coalesce autorepeat on a cap that is already moving so it can finish the strike.
@@ -292,7 +364,7 @@ final class LivePetView: SCNView {
     }
 
     func reactToPointer(at position: CGPoint, action: PointerCompanionAction) {
-        guard hasDesk, !isHidden, !sleeping, !followsSpriteMotion else { return }
+        guard hasDesk, !isHidden, !sleeping, !followsSpriteMotion, !isAwayFromDesk else { return }
         if case .swipe(let rightward) = action {
             lean = (CACurrentMediaTime(), rightward)
             startTicker()
@@ -357,12 +429,14 @@ final class LivePetView: SCNView {
 
     /// Special actions move the model alone, even when the pet normally sits at a desk.
     func beginSpriteMotion() {
+        // Already off the desk: nothing to park again, so a second action cannot move the parked copy.
+        guard !followsSpriteMotion else { return }
         followsSpriteMotion = true
         stopTyping()
         stopPointer()
         purr = nil
         lean = nil
-        if hasDesk, !isHidden, window != nil, let desk = deskSnapshot() { onLeaveDesk?(desk) }
+        if hasDesk, !isAwayFromDesk, !isHidden, window != nil, let desk = deskSnapshot() { onLeaveDesk?(desk) }
         for node in deskNodes { node.isHidden = true }
         stopTickerIfIdle()
     }
@@ -385,9 +459,10 @@ final class LivePetView: SCNView {
     }
 
     func resetPose() {
-        if followsSpriteMotion { onReturnDesk?() }
+        setScruffed(false)
+        if followsSpriteMotion, !isAwayFromDesk { onReturnDesk?() }
         followsSpriteMotion = false
-        for node in deskNodes { node.isHidden = false }
+        for node in deskNodes where !isAwayFromDesk { node.isHidden = false }
         applySpriteMotion(xScale: 1, yScale: 1, rotation: 0, dx: 0, dy: 0)
         model.simdScale.y = sleeping ? 0.87 : 1
         headGroup?.removeAction(forKey: Self.headActionKey)
@@ -438,8 +513,65 @@ final class LivePetView: SCNView {
         scheduleGesture()
     }
 
+    /// The cat stays where it was dropped, without its keyboard; the desk waits where it was left.
+    func setAwayFromDesk(_ away: Bool) {
+        guard away != isAwayFromDesk else { return }
+        isAwayFromDesk = away
+        if !away, !followsSpriteMotion {
+            onReturnDesk?()
+            for node in deskNodes { node.isHidden = false }
+        }
+    }
+
+    func setHeld(_ held: Bool) {
+        isHeld = held
+    }
+
+    /// KuroCat's scruff lift: while the pointer drags the pet, the cat hangs from the back of
+    /// its neck. Only while the desk is parked (a sprite-driven action).
+    func setScruffed(_ active: Bool) {
+        guard active != scruffed, !active || isHeld else { return }
+        scruffed = active
+        if !active { isHeld = false }
+        scruffAmount = Spring(hz: 5.0, damping: 0.72)
+        scruffSwing = Spring(hz: 3.4, damping: 0.45)
+        scruffDragVelX = 0
+        if active {
+            scruffStart = CACurrentMediaTime()
+            scruffAmount.kick(2.4)
+            scruffSwing.kick(Bool.random() ? 1.9 : -1.9)
+        }
+        let parked = !active && followsSpriteMotion
+        for index in paws.indices {
+            paws[index].hand.isHidden = parked
+            paws[index].arm.isHidden = parked
+            paws[index].hand.simdScale = [0.104, 0.125, 0.113]
+            if !active { position(paws[index], at: index == 0 ? leftPawRest() : paws[index].home) }
+        }
+        for index in hindPaws.indices {
+            hindPaws[index].holder.simdPosition = hindPaws[index].home
+            hindPaws[index].holder.simdEulerAngles = .zero
+            hindPaws[index].holder.simdScale = [1, 1, 1]
+            legs[index].node.isHidden = true
+        }
+        if !active, tailWag == nil { tailHinge?.simdEulerAngles = .zero }
+        applySpriteMotion(xScale: spriteMotion.xScale, yScale: spriteMotion.yScale,
+                          rotation: spriteMotion.rotation, dx: spriteMotion.dx, dy: spriteMotion.dy)
+        if active { startTicker() } else { stopTickerIfIdle() }
+    }
+
+    /// The held cat trails behind the pointer; a stopped pointer lets it swing back.
+    func scruffDrag(velocity: CGPoint) {
+        guard scruffed else { return }
+        let unit = bounds.height > 0 ? Float(2 * (pointOfView?.camera?.orthographicScale ?? 1.6) / bounds.height) : 0
+        let vx = min(2.8, max(-2.8, Float(velocity.x) * unit))
+        scruffDragVelX = scruffDragVelX * 0.4 + vx * 0.6
+        scruffSwing.kick(-vx * 2.1)
+    }
+
     /// A negative sprite x-scale reads as the model turning aside rather than flipping.
     func applySpriteMotion(xScale: Float, yScale: Float, rotation: Float, dx: Float, dy: Float) {
+        spriteMotion = (xScale, yScale, rotation, dx, dy)
         let turn = (1 - min(1, max(-1, xScale))) * 0.3
         let spin = simd_quatf(angle: rotation, axis: viewAxis) * simd_quatf(angle: turn, axis: [0, 1, 0])
         let scale = SIMD3<Float>(abs(xScale), yScale, 1)
@@ -447,6 +579,41 @@ final class LivePetView: SCNView {
         model.simdOrientation = spin
         model.simdScale = scale
         model.simdPosition = pivot - spin.act(scale * pivot) + [dx * unit, dy * unit, 0]
+        let amount = scruffed ? min(1, max(0, scruffAmount.x)) : 0
+        for material in bodyMaterials { material.setValue(amount, forKey: "scruff") }
+        guard scruffed else { return }
+
+        let swing = min(1.6, max(-1.6, scruffSwing.x))
+        let time = Float(CACurrentMediaTime() - scruffStart)
+        let held = model.simdPosition + model.simdOrientation.act(model.simdScale * nape)
+        model.simdScale.y *= 1 + 0.07 * amount
+        let roll = min(0.38, max(-0.38, -amount * swing * 0.21))
+        model.simdOrientation = simd_quatf(angle: roll, axis: viewAxis) * model.simdOrientation
+        model.simdPosition = held - model.simdOrientation.act(model.simdScale * nape) + [0, 0.08 * amount, 0]
+        for (index, paw) in hindPaws.enumerated() {
+            let foot = paw.home + [-paw.home.x * 0.28 * amount + amount * swing * 0.04,
+                                   -(0.10 + 0.36 * amount) * amount + abs(swing) * amount * 0.015,
+                                   0.05 * amount]
+            paw.holder.simdPosition = foot
+            paw.holder.simdEulerAngles = [0.45 * amount, 0, amount * swing * 0.14]
+            paw.holder.simdScale = [1, 1, 1 + 0.3 * amount]
+            let leg = legs[index]
+            let span = foot - leg.hip
+            leg.node.isHidden = amount < 0.02
+            leg.node.simdPosition = leg.hip + span * 0.47
+            leg.node.simdScale = [0.13, simd_length(span) * 0.53 + 0.03, 0.13]
+            leg.node.simdOrientation = simd_quatf(from: [0, 1, 0], to: simd_normalize(span))
+        }
+        if tailWag == nil { tailHinge?.simdEulerAngles = [0, 0, amount * (-1.8 + 0.3 * swing)] }
+        func hang(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            model.simdPosition + model.simdOrientation.act(model.simdScale * point)
+        }
+        for paw in paws {
+            let sway = swing * 0.045 + sin(time * 5.2 + paw.side * 0.7) * 0.020
+            let bob = abs(swing) * 0.016 + cos(time * 4.6 + paw.side) * 0.012
+            position(paw, at: hang([paw.side * 0.31 + sway, 0.46 - 0.28 * amount + bob, 0.60]), from: hang(paw.shoulder))
+            paw.hand.simdScale = [0.104, 0.125 * (1 + 0.25 * amount), 0.113]
+        }
     }
 
     private var deskNodes: [SCNNode] {
@@ -522,7 +689,7 @@ final class LivePetView: SCNView {
 
     private func stopTickerIfIdle() {
         guard mouse?.isAnimating != true, strikes.isEmpty, bubbles.isEmpty, paws.allSatisfy({ $0.strike == nil }),
-              purr == nil, lean == nil, tailWag == nil else { return }
+              purr == nil, lean == nil, tailWag == nil, !scruffed else { return }
         ticker?.invalidate()
         ticker = nil
     }
@@ -539,6 +706,17 @@ final class LivePetView: SCNView {
     private func advance(at now: TimeInterval) {
         let mouseWasAnimating = mouse?.isAnimating == true
         mouse?.advance(to: now)
+
+        if scruffed {
+            let dt = Float(min(0.05, max(0, now - (lastAdvanceAt ?? now))))
+            scruffAmount.step(target: 1, dt: dt)
+            let idle = sin(Float(now - scruffStart) * 3.9) * 0.3
+            scruffSwing.step(target: min(2, max(-2, -scruffDragVelX * 1.05 + idle)), dt: dt)
+            scruffDragVelX *= exp(-5.5 * dt)
+            applySpriteMotion(xScale: spriteMotion.xScale, yScale: spriteMotion.yScale,
+                              rotation: spriteMotion.rotation, dx: spriteMotion.dx, dy: spriteMotion.dy)
+        }
+        lastAdvanceAt = now
 
         if let tailWag {
             let progress = Float((now - tailWag.startedAt) / 1.5)
@@ -631,10 +809,11 @@ final class LivePetView: SCNView {
         return u * u * (3 - 2 * u)
     }
 
-    private func position(_ paw: Paw, at point: SIMD3<Float>) {
+    private func position(_ paw: Paw, at point: SIMD3<Float>, from shoulder: SIMD3<Float>? = nil) {
+        let shoulder = shoulder ?? paw.shoulder
         paw.hand.simdPosition = point
-        let span = point - paw.shoulder
-        paw.arm.simdPosition = paw.shoulder + span * 0.47
+        let span = point - shoulder
+        paw.arm.simdPosition = shoulder + span * 0.47
         paw.arm.simdScale = [0.109, simd_length(span) * 0.53 + 0.029, 0.109]
         paw.arm.simdOrientation = simd_quatf(from: [0, 1, 0], to: simd_normalize(span))
     }
