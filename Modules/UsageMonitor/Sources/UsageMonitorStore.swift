@@ -19,6 +19,7 @@ public final class UsageMonitorStore: ObservableObject {
     private let fetch: @Sendable (UsageProviderID) async throws -> UsageFetchResult
     private let fetchCalendarSpend: (@Sendable () async throws -> [UsageProviderID: UsageCalendarSpend])?
     private var calendarSpendTask: Task<Void, Never>?
+    private var lastCalendarSpendAt: Date?
     private var credentialIDs: [UsageProviderID: String] = [:]
     private var retryAfter: [String: Date] = [:]
     private var running = false
@@ -156,7 +157,9 @@ public final class UsageMonitorStore: ObservableObject {
         let fetch = self.fetch
         for id in eligible {
             let previous = fetchTasks[id]
-            fetchTasks[id] = Task { [weak self] in
+            // Periodic scans run at utility priority so a launch-time history pass cannot outrank
+            // the window and the pet; an explicit click still gets full priority.
+            fetchTasks[id] = Task(priority: provider == nil ? .utility : .userInitiated) { [weak self] in
                 // Wait for a cancelled predecessor for this source, never queue overlapping credential reads.
                 await previous?.value
                 defer { self?.finishRefresh(id, expectedGeneration) }
@@ -280,7 +283,13 @@ public final class UsageMonitorStore: ObservableObject {
 
     private func refreshCalendarSpend() {
         guard let fetchCalendarSpend, calendarSpendTask == nil else { return }
-        calendarSpendTask = Task { [weak self] in
+        let now = pollingNow()
+        if let lastCalendarSpendAt,
+           now.timeIntervalSince(lastCalendarSpendAt) < UsageRefreshSchedule.calendarSpendInterval {
+            return
+        }
+        lastCalendarSpendAt = now
+        calendarSpendTask = Task(priority: .utility) { [weak self] in
             let spend = (try? await fetchCalendarSpend()) ?? [:]
             guard let self, !Task.isCancelled else { return }
             self.calendarSpendTask = nil
@@ -297,6 +306,7 @@ public final class UsageMonitorStore: ObservableObject {
     }
 
     private func cancelReads() {
+        lastCalendarSpendAt = nil
         for task in fetchTasks.values { task.cancel() }
         calendarSpendTask?.cancel(); calendarSpendTask = nil
         deadlineTask?.cancel(); deadlineTask = nil

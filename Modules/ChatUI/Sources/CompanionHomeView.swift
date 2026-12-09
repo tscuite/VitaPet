@@ -85,6 +85,7 @@ public struct CompanionHomeView: View {
                     loadErrorCard(loadError)
                 }
                 if let pet = pets.first(where: { $0.id == selectedPetID }) {
+                    // Only the clock-dependent tiles tick; achievements and the journal do not.
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         VStack(alignment: .leading, spacing: 18) {
                             petSummary(pet, at: context.date)
@@ -98,10 +99,10 @@ public struct CompanionHomeView: View {
                                 focusPanel
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            achievements(pet)
-                            journal(pet)
                         }
                     }
+                    achievements(pet)
+                    journal(pet)
                 } else if loadError == nil {
                     ContentUnavailableView(L10n.tr("home.empty"), systemImage: "pawprint", description: Text(L10n.tr("home.empty_hint")))
                 }

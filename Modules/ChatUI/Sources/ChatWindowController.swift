@@ -69,9 +69,9 @@ public final class ChatWindowController: NSWindowController {
     private var chatWindowTranslucencyEnabled: @MainActor () -> Bool = { false }
     private var chatWindowOpacity: @MainActor () -> Double = { 1.0 }
     private var onSaveChatAppearance: @MainActor (Bool, Double) -> Void = { _, _ in }
-    private var storageSummary: @MainActor () -> String = { "存储信息不可用" }
-    private var onRefreshStorage: @MainActor () async -> String = { "已刷新" }
-    private var onMaintainStorage: @MainActor () async -> String = { "维护不可用" }
+    private var storageSummary: @MainActor () -> String = { L10n.tr("settings.storage.info_unavailable") }
+    private var onRefreshStorage: @MainActor () async -> String = { L10n.tr("settings.storage.refreshed") }
+    private var onMaintainStorage: @MainActor () async -> String = { L10n.tr("settings.storage.maintenance_unavailable") }
     private var petProfiles: @MainActor () -> [PetProfileItem] = { [] }
     private var onUpdatePet: @MainActor (UUID, String, String, Double, String, String, String, String) -> Void = { _, _, _, _, _, _, _, _ in }
     private var onUpdatePetSound: @MainActor (UUID, Bool?, Float?) -> Void = { _, _, _ in }
@@ -86,6 +86,7 @@ public final class ChatWindowController: NSWindowController {
     private var desktopAwarenessEnabled: @MainActor () -> Bool = { true }
     private var desktopAwarenessRules: @MainActor () -> [AppBehaviorRule] = { [] }
     private var onSetDesktopAwarenessEnabled: @MainActor (Bool) -> Void = { _ in }
+    private var onRequestAccessibility: @MainActor () -> Void = {}
     private var onSaveDesktopAwarenessRules: @MainActor ([AppBehaviorRule]) -> String? = { _ in nil }
     private var soundEnabled: @MainActor () -> Bool = { false }
     private var soundVolume: @MainActor () -> Double = { 0.5 }
@@ -317,7 +318,8 @@ public final class ChatWindowController: NSWindowController {
                     },
                     storageSummary: storageSummary,
                     onRefreshStorage: onRefreshStorage,
-                    onMaintainStorage: onMaintainStorage
+                    onMaintainStorage: onMaintainStorage,
+                    onRequestAccessibility: onRequestAccessibility
                 )
             )
         }
@@ -530,6 +532,13 @@ public final class ChatWindowController: NSWindowController {
         self.onResetLanguage = onResetLanguage
         self.onResetAttributes = onResetAttributes
         self.onResetAll = onResetAll
+        invalidateSettingsSurface()
+    }
+
+    public func configurePermissionSettings(
+        onRequestAccessibility: @escaping @MainActor () -> Void
+    ) {
+        self.onRequestAccessibility = onRequestAccessibility
         invalidateSettingsSurface()
     }
 

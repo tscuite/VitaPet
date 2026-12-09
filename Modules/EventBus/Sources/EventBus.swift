@@ -41,4 +41,26 @@ public actor EventBus {
             await group.waitForAll()
         }
     }
+
+    /// One task group for a whole burst. A file watcher callback can carry hundreds of paths, and
+    /// publishing them one by one costs a task group, a child task and a main-actor hop each.
+    public func publish(_ events: [AppEvent]) async {
+        guard let first = events.first else { return }
+        guard events.count > 1 else {
+            await publish(first)
+            return
+        }
+
+        let subscriptions = Array(subscriptions.values)
+        await withTaskGroup(of: Void.self) { group in
+            for subscription in subscriptions {
+                group.addTask {
+                    for event in events where subscription.filter(event) {
+                        await subscription.handler(event)
+                    }
+                }
+            }
+            await group.waitForAll()
+        }
+    }
 }

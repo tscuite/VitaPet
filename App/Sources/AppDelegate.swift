@@ -182,9 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            PermissionGate.requestPermission(.accessibility)
-        }
+        // Accessibility is requested on demand (锁定键鼠 / hotkeys), never at launch: the macOS 27
+        // path opens System Settings, which used to steal focus on every login.
         bootstrapTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.bootstrap()
@@ -1176,6 +1175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         )
+        chatController.configurePermissionSettings {
+            PermissionGate.requestPermission(.accessibility)
+        }
         chatController.configureSoundSettings(
             soundEnabled: {
                 SoundManager().isEnabled
@@ -2069,6 +2071,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // Try AI-enhanced display if Ollama is ready
             if let ollamaService, !terminationInProgress {
+                // Narration runs one at a time: a single GitHub poll publishes every unread
+                // notification, and firing all of them at a local model queues up generations.
+                notificationAITasks.values.forEach { $0.cancel() }
                 let taskID = UUID()
                 let task = Task { @MainActor [weak self] in
                     guard let self else { return }

@@ -151,8 +151,6 @@ final class LivePetView: SCNView {
     private var scruffed = false
     /// The pointer is down on the cat: until it is released, nothing takes the cat back to its desk.
     private(set) var isHeld = false
-    /// The cat was dropped away from its desk: it sits without the keyboard until it comes home.
-    private(set) var isAwayFromDesk = false
     private var scruffAmount = Spring(hz: 5.0, damping: 0.72)
     private var scruffSwing = Spring(hz: 3.4, damping: 0.45)
     private var scruffDragVelX: Float = 0
@@ -191,7 +189,15 @@ final class LivePetView: SCNView {
     private var gestureTimer: Timer?
     private var blinking = false
     private static let headActionKey = "liveliness.head"
-    private static var bubbleImages: [String: (NSImage, Float)] = [:]
+    private static let idleFramesPerSecond = 15
+    private static let activeFramesPerSecond = 60
+    /// Kept per legend: SceneKit converts the image into a texture once per material, and doing
+    /// that per keystroke showed up as a main-thread hitch while typing.
+    private struct BubbleStyle {
+        let material: SCNMaterial
+        let aspect: CGFloat
+    }
+    private static var bubbleStyles: [String: BubbleStyle] = [:]
 
     init?(modelURL: URL, hasDesk: Bool, modelName: String, desk: DeskConfig = DeskConfig()) {
         guard MTLCreateSystemDefaultDevice() != nil,
@@ -261,7 +267,7 @@ final class LivePetView: SCNView {
         backgroundColor = .clear
         autoresizingMask = [.width, .height]
         antialiasingMode = .multisampling4X
-        preferredFramesPerSecond = hasDesk ? 60 : 30
+        preferredFramesPerSecond = Self.idleFramesPerSecond
         pointOfView = cameraNode
         if !hasDesk, headGroup != nil { startLiveliness() }
 
@@ -337,7 +343,7 @@ final class LivePetView: SCNView {
     /// instead of once per autorepeat.
     @discardableResult
     func press(_ keyCode: UInt16) -> Bool {
-        guard !isHidden, !sleeping, !followsSpriteMotion, !isAwayFromDesk, let cap = caps[keyCode] else { return false }
+        guard !isHidden, !sleeping, !followsSpriteMotion, let cap = caps[keyCode] else { return false }
         let now = CACurrentMediaTime()
         advance(at: now)
         // Coalesce autorepeat on a cap that is already moving so it can finish the strike.
@@ -364,7 +370,7 @@ final class LivePetView: SCNView {
     }
 
     func reactToPointer(at position: CGPoint, action: PointerCompanionAction) {
-        guard hasDesk, !isHidden, !sleeping, !followsSpriteMotion, !isAwayFromDesk else { return }
+        guard hasDesk, !isHidden, !sleeping, !followsSpriteMotion else { return }
         if case .swipe(let rightward) = action {
             lean = (CACurrentMediaTime(), rightward)
             startTicker()
@@ -377,6 +383,8 @@ final class LivePetView: SCNView {
 
     private func startTicker() {
         guard ticker == nil else { return }
+        // Full rate only while something actually moves; an idle cat has nothing to redraw.
+        preferredFramesPerSecond = Self.activeFramesPerSecond
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.advance(at: CACurrentMediaTime()) }
         }
@@ -436,7 +444,7 @@ final class LivePetView: SCNView {
         stopPointer()
         purr = nil
         lean = nil
-        if hasDesk, !isAwayFromDesk, !isHidden, window != nil, let desk = deskSnapshot() { onLeaveDesk?(desk) }
+        if hasDesk, !isHidden, window != nil, let desk = deskSnapshot() { onLeaveDesk?(desk) }
         for node in deskNodes { node.isHidden = true }
         stopTickerIfIdle()
     }
@@ -460,9 +468,9 @@ final class LivePetView: SCNView {
 
     func resetPose() {
         setScruffed(false)
-        if followsSpriteMotion, !isAwayFromDesk { onReturnDesk?() }
+        if followsSpriteMotion { onReturnDesk?() }
         followsSpriteMotion = false
-        for node in deskNodes where !isAwayFromDesk { node.isHidden = false }
+        for node in deskNodes { node.isHidden = false }
         applySpriteMotion(xScale: 1, yScale: 1, rotation: 0, dx: 0, dy: 0)
         model.simdScale.y = sleeping ? 0.87 : 1
         headGroup?.removeAction(forKey: Self.headActionKey)
@@ -511,16 +519,6 @@ final class LivePetView: SCNView {
             }
         }
         scheduleGesture()
-    }
-
-    /// The cat stays where it was dropped, without its keyboard; the desk waits where it was left.
-    func setAwayFromDesk(_ away: Bool) {
-        guard away != isAwayFromDesk else { return }
-        isAwayFromDesk = away
-        if !away, !followsSpriteMotion {
-            onReturnDesk?()
-            for node in deskNodes { node.isHidden = false }
-        }
     }
 
     func setHeld(_ held: Bool) {
@@ -621,14 +619,10 @@ final class LivePetView: SCNView {
     }
 
     private func spawnBubble(_ legend: String, key: UInt16, above cap: SCNNode, at now: TimeInterval) {
-        let (image, aspect) = Self.bubbleImages[legend] ?? Self.makeBubbleImage(legend)
-        Self.bubbleImages[legend] = (image, aspect)
-        let plane = SCNPlane(width: CGFloat(0.25 * aspect), height: 0.25)
-        let ink = SCNMaterial()
-        ink.lightingModel = .constant
-        ink.diffuse.contents = image
-        ink.writesToDepthBuffer = false
-        plane.firstMaterial = ink
+        let style = Self.bubbleStyles[legend] ?? Self.makeBubbleStyle(legend)
+        Self.bubbleStyles[legend] = style
+        let plane = SCNPlane(width: 0.25 * style.aspect, height: 0.25)
+        plane.firstMaterial = style.material
         let node = SCNNode(geometry: plane)
         node.name = "bubble"
         node.renderingOrder = 40
@@ -645,7 +639,7 @@ final class LivePetView: SCNView {
         }
     }
 
-    private static func makeBubbleImage(_ legend: String) -> (NSImage, Float) {
+    private static func makeBubbleStyle(_ legend: String) -> BubbleStyle {
         let text = NSAttributedString(string: String(legend.prefix(6)), attributes: [
             .font: NSFont.systemFont(ofSize: 48, weight: .bold),
             .foregroundColor: NSColor(srgbRed: 24 / 255, green: 26 / 255, blue: 32 / 255, alpha: 1)
@@ -662,7 +656,11 @@ final class LivePetView: SCNView {
             text.draw(at: NSPoint(x: rect.midX - extent.width / 2, y: rect.midY - extent.height / 2 + 2))
             return true
         }
-        return (image, Float(width / 110))
+        let ink = SCNMaterial()
+        ink.lightingModel = .constant
+        ink.diffuse.contents = image
+        ink.writesToDepthBuffer = false
+        return BubbleStyle(material: ink, aspect: width / 110)
     }
 
     func stopTyping() {
@@ -692,6 +690,7 @@ final class LivePetView: SCNView {
               purr == nil, lean == nil, tailWag == nil, !scruffed else { return }
         ticker?.invalidate()
         ticker = nil
+        preferredFramesPerSecond = Self.idleFramesPerSecond
     }
 
     private func leftPawRest() -> SIMD3<Float> {

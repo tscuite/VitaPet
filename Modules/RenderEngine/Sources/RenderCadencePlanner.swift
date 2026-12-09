@@ -13,7 +13,7 @@ struct RenderCadence: Sendable, Equatable {
 }
 
 enum RenderCadencePlanner {
-    private static let suspendedCadence = RenderCadence(
+    static let suspended = RenderCadence(
         framesPerSecond: 5,
         scenePaused: true,
         viewPaused: true
@@ -28,7 +28,7 @@ enum RenderCadencePlanner {
 
     static func cadence(for workload: RenderWorkload, isVisible: Bool) -> RenderCadence {
         guard isVisible else {
-            return suspendedCadence
+            return suspended
         }
 
         switch workload {

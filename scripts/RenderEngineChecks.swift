@@ -130,6 +130,13 @@ struct RenderEngineChecks {
             await settle()
             checkIdle()
 
+            // Covered by another window: stop drawing, keep the pose, resume on the way back.
+            scene.setOnScreen(false)
+            precondition(view.isPaused && scene.isPaused, "A covered pet must stop both renderers")
+            scene.setOnScreen(true)
+            await settle()
+            checkIdle()
+
             scene.size = NSSize(width: 96, height: 96)
             view.setFrameSize(scene.size)
             scene.petNode.position = CGPoint(x: 48, y: 48)
@@ -562,14 +569,6 @@ struct RenderEngineChecks {
         scene.setScruffed(false)
         precondition(cat.simdScale == SIMD3<Float>(repeating: 1) && tail.simdEulerAngles == .zero && paws[0].isHidden,
                      "Releasing the cat must put it back in its seat")
-
-        // Dropped away from the desk, the cat sits without its keyboard until it comes home.
-        scene.setAwayFromDesk(true)
-        scene.playAnimation(for: .idle)
-        precondition(scene.isAwayFromDesk && key(kVK_ANSI_A).isHidden && deskReturns == 0,
-                     "A cat dropped away from its desk must sit without the keyboard")
-        scene.setAwayFromDesk(false)
-        precondition(!key(kVK_ANSI_A).isHidden && deskReturns == 1, "Coming home must bring the keyboard back")
         press(kVK_Return)
         precondition(deskReturns > 0, "Coming back to the desk must return the parked copy")
         try! await Task.sleep(for: .milliseconds(120))

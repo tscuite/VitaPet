@@ -156,22 +156,39 @@ final class CodexActivityMonitor {
         timer = nil
         sessions = []
         entered = [:]
+        openRolloutCache = nil
     }
 
     private let storeCache = CodexStoreCache()
+    /// How long an fd sweep is trusted. It only answers "is this stale rollout still open?",
+    /// and it costs a sysctl plus one proc_pidfdinfo per descriptor in every codex process.
+    private static let openRolloutTTL: TimeInterval = 10
+    private var openRolloutCache: (at: Date, paths: Set<String>)?
 
     /// When each row entered the state it is in, by session id. See `settled`.
     private var entered: [String: (state: AgentSession.State, at: Date)] = [:]
 
     private func rescan() {
         let read = Self.read(stateStore: stateStore, desktopStore: desktopStore,
-                             staleAfter: staleAfter, profile: profile, cache: storeCache)
+                             staleAfter: staleAfter, profile: profile, cache: storeCache,
+                             openRollouts: resolvedOpenRollouts(now: Date()))
         let found = Self.settled(read, entered: &entered)
         guard found != sessions else { return }
         let wasBusy = sessions.contains { $0.state == .busy }
         sessions = found
         let busy = found.contains { $0.state == .busy }
         if busy != wasBusy { onBusyChange(busy) }
+    }
+
+    private func resolvedOpenRollouts(now: Date) -> Set<String> {
+        if let cache = openRolloutCache, now.timeIntervalSince(cache.at) < Self.openRolloutTTL {
+            return cache.paths
+        }
+        let paths = CodexOpenRollouts.paths(
+            under: profile.configDirectory.appendingPathComponent("sessions")
+        )
+        openRolloutCache = (now, paths)
+        return paths
     }
 
     /// Every Codex conversation working right now, each under its own name.

@@ -88,6 +88,12 @@ actor PiLocalSpend {
         var records: [Record]
         let incomplete: Bool
         var reusable = false
+        /// dev:inode, so an append can be told apart from a replacement.
+        var identity = ""
+        /// Bytes through the end of the last complete line.
+        var offset: Int64 = 0
+        /// The next pass may continue from the cursor instead of re-reading the file.
+        var resumable = false
     }
 
     func fetch(home: URL = FileManager.default.homeDirectoryForCurrentUser, env: [String: String] = ProcessInfo.processInfo.environment,
@@ -149,13 +155,23 @@ actor PiLocalSpend {
             try Task.checkCancellation()
             let signature = Self.signature(file.info)
             if let cached = cache[file.url], cached.signature == signature, cached.reusable { continue }
-            let oldCount = cache.removeValue(forKey: file.url)?.records.count ?? 0
-            cachedRecords -= oldCount
-            guard file.info.st_size <= remaining else { incomplete = true; continue }
-            remaining -= Int(file.info.st_size)
-            // ponytail: rescan changed files, at most 64 MiB/pass; add append cursors if large active logs dominate.
-            let scanned = try Self.scan(file.url, metadata: file.info, recordLimit: Self.maxRecords - cachedRecords,
-                                        monthStart: monthStart)
+            let previous = cache.removeValue(forKey: file.url)
+            cachedRecords -= previous?.records.count ?? 0
+            // A live session log grows between passes; re-reading the whole file every refresh is
+            // what made the usage strip expensive. Continue where the last complete line ended.
+            let canResume = previous.map { cached in
+                cached.resumable && cached.identity == Self.identity(file.info)
+                    && Int64(file.info.st_size) >= cached.offset
+            } ?? false
+            let readBytes = Int64(file.info.st_size) - (canResume ? (previous?.offset ?? 0) : 0)
+            guard readBytes <= remaining else { incomplete = true; continue }
+            remaining -= Int(readBytes)
+            let scanned = try Self.scan(
+                file.url, metadata: file.info,
+                recordLimit: Self.maxRecords - cachedRecords + (canResume ? (previous?.records.count ?? 0) : 0),
+                monthStart: monthStart,
+                resuming: canResume ? previous : nil
+            )
             cache[file.url] = scanned
             cachedRecords += scanned.records.count
         }
@@ -240,16 +256,33 @@ actor PiLocalSpend {
         "\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
     }
 
-    private static func scan(_ url: URL, metadata: stat, recordLimit: Int, monthStart: Date) throws -> Cached {
+    private static func identity(_ info: stat) -> String {
+        "\(info.st_dev):\(info.st_ino)"
+    }
+
+    private static func scan(
+        _ url: URL,
+        metadata: stat,
+        recordLimit: Int,
+        monthStart: Date,
+        resuming previous: Cached? = nil
+    ) throws -> Cached {
         let signature = signature(metadata)
-        var records: [Record] = [], incomplete = false, headerSeen = false, hitRecordLimit = false
+        let startOffset = previous?.offset ?? 0
+        var records = previous?.records ?? []
+        var incomplete = false, headerSeen = previous != nil, hitRecordLimit = false
+        let empty = Cached(signature: signature, records: [], incomplete: true, identity: Self.identity(metadata))
         let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
-        guard fd >= 0 else { return Cached(signature: signature, records: [], incomplete: true) }
+        guard fd >= 0 else { return empty }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var opened = stat()
         guard fstat(fd, &opened) == 0, (opened.st_mode & S_IFMT) == S_IFREG,
-              Self.signature(opened) == signature else { return Cached(signature: signature, records: [], incomplete: true) }
+              Self.identity(opened) == Self.identity(metadata),
+              opened.st_size >= startOffset else { return empty }
+        if startOffset > 0 {
+            do { try handle.seek(toOffset: UInt64(startOffset)) } catch { return empty }
+        }
         func consume(_ line: Data) {
             guard !line.isEmpty else { return }
             do {
@@ -263,7 +296,7 @@ actor PiLocalSpend {
         }
         let lineFeed = Data([10])
         var buffer = Data(), dropping = false
-        var remaining = Int(metadata.st_size)
+        var remaining = Int(opened.st_size - startOffset)
         do {
             while remaining > 0 {
                 try Task.checkCancellation()
@@ -296,11 +329,23 @@ actor PiLocalSpend {
         catch { incomplete = true }
         if !buffer.isEmpty || dropping || !headerSeen { incomplete = true } // Never charge an unfinished JSONL tail.
         var finished = stat()
-        guard fstat(fd, &finished) == 0, Self.signature(finished) == signature else {
-            return Cached(signature: signature, records: [], incomplete: true) // Don't publish mixed pre/post-rewrite totals.
+        // Append-only is the normal case for a session log; a truncation or replacement during the
+        // read still has to be discarded rather than published as a mixed total.
+        guard fstat(fd, &finished) == 0,
+              Self.identity(finished) == Self.identity(metadata),
+              finished.st_size >= opened.st_size else {
+            return empty
         }
+        let consumed = Int64(opened.st_size) - Int64(buffer.count)
+        let resumable = !dropping && headerSeen && !hitRecordLimit
         // A fully read malformed/tail-incomplete file cannot improve until it changes; don't starve later files by rereading it.
-        return Cached(signature: signature, records: records, incomplete: incomplete, reusable: remaining == 0 && !hitRecordLimit)
+        return Cached(
+            signature: signature, records: records, incomplete: incomplete,
+            reusable: remaining == 0 && !hitRecordLimit,
+            identity: Self.identity(metadata),
+            offset: startOffset + max(0, consumed),
+            resumable: resumable
+        )
     }
 
     private static func record(_ entry: [String: Any], monthStart: Date) throws -> Record? {

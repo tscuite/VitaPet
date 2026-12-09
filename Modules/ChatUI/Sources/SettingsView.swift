@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import EventBus
 import Foundation
 import AIEngine
@@ -141,65 +143,19 @@ private enum PluginTemplateOption: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .blank:
-            return "空白"
+            return L10n.tr("settings.template.blank")
         case .fileWatch:
-            return "文件监控"
+            return L10n.tr("settings.template.file_watch")
         case .appSwitch:
-            return "应用切换"
+            return L10n.tr("settings.template.app_switch")
         case .timer:
-            return "定时触发"
+            return L10n.tr("settings.template.timer")
         }
-    }
-}
-
-private enum AISystemPromptSummary {
-    static func statusText(for prompt: String) -> String {
-        trimmed(prompt).isEmpty ? "使用默认" : "已自定义"
-    }
-
-    static func descriptionText(for prompt: String) -> String {
-        let trimmedPrompt = trimmed(prompt)
-        guard !trimmedPrompt.isEmpty else {
-            return "点击设置系统提示词"
-        }
-
-        let singleLinePreview = trimmedPrompt.replacingOccurrences(of: "\n", with: " ")
-        guard singleLinePreview.count > 60 else {
-            return singleLinePreview
-        }
-
-        return String(singleLinePreview.prefix(60)) + "…"
-    }
-
-    private static func trimmed(_ prompt: String) -> String {
-        prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
 enum MCPSettingsSummary {
     static let placeholderJSON = "{\n  \"mcpServers\": {\n    \"filesystem\": {\n      \"type\": \"stdio\",\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/me/Desktop\"]\n    }\n  }\n}"
-
-    static func statusText(for json: String) -> String {
-        switch validationState(for: json) {
-        case .empty:
-            return "未配置"
-        case .valid:
-            return "已配置"
-        case .invalid:
-            return "配置无效"
-        }
-    }
-
-    static func descriptionText(for json: String) -> String {
-        switch validationState(for: json) {
-        case .empty:
-            return "点击设置 MCP Servers"
-        case .valid:
-            return "点击查看或编辑 MCP Servers"
-        case .invalid:
-            return "JSON 格式或字段无效，点击修正"
-        }
-    }
 
     static func validationError(for json: String) -> String? {
         if case .invalid(let message) = validationState(for: json) {
@@ -327,6 +283,8 @@ public struct SettingsView: View {
     @State private var pendingAIMemorySaveTask: Task<Void, Never>?
     @State private var pendingNotificationSaveTask: Task<Void, Never>?
     @State private var pendingPetSoundSaveTask: Task<Void, Never>?
+    @State private var pendingPetSoundPetID: UUID?
+    @State private var accessibilityGranted = false
     private let onSaveWeatherLocation: @MainActor (Double?, Double?) -> Void
     private let onSetWeatherRefreshInterval: @MainActor (Double) -> Void
     private let spritePackItems: [SpritePackDisplayItem]
@@ -368,6 +326,7 @@ public struct SettingsView: View {
     private let onResetLanguage: (@MainActor (UUID) -> Void)?
     private let onResetAttributes: (@MainActor (UUID) -> Void)?
     private let onResetAll: (@MainActor (UUID) -> Void)?
+    private let onRequestAccessibility: @MainActor () -> Void
 
     public init(
         pluginSettingsViewModel: PluginSettingsViewModel = PluginSettingsViewModel(loadPlugins: { [] }, setEnabled: { _, _ in }),
@@ -438,9 +397,10 @@ public struct SettingsView: View {
         chatWindowTranslucencyEnabled: Bool = false,
         chatWindowOpacity: Double = 1.0,
         onSaveChatAppearance: @escaping @MainActor (Bool, Double) -> Void = { _, _ in }
-        , storageSummary: @escaping @MainActor () -> String = { "存储信息不可用" }
-        , onRefreshStorage: @escaping @MainActor () async -> String = { "已刷新" }
-        , onMaintainStorage: @escaping @MainActor () async -> String = { "维护不可用" }
+        , storageSummary: @escaping @MainActor () -> String = { L10n.tr("settings.storage.info_unavailable") }
+        , onRefreshStorage: @escaping @MainActor () async -> String = { L10n.tr("settings.storage.refreshed") }
+        , onMaintainStorage: @escaping @MainActor () async -> String = { L10n.tr("settings.storage.maintenance_unavailable") }
+        , onRequestAccessibility: @escaping @MainActor () -> Void = {}
     ) {
         _capabilityItems = State(initialValue: Self.defaultCapabilityItems)
         _pluginSettingsViewModel = State(initialValue: pluginSettingsViewModel)
@@ -508,6 +468,7 @@ public struct SettingsView: View {
         self.storageSummary = storageSummary
         self.onRefreshStorage = onRefreshStorage
         self.onMaintainStorage = onMaintainStorage
+        self.onRequestAccessibility = onRequestAccessibility
         self.onUpdatePet = onUpdatePet
         self.onUpdatePetSound = onUpdatePetSound
         self.onUpdatePetLanguage = onUpdatePetLanguage
@@ -550,7 +511,7 @@ public struct SettingsView: View {
                         .tag(scope)
                 }
             } header: {
-                Text("模块")
+                Text(L10n.tr("settings.module"))
             }
         }
         .listStyle(.sidebar)
@@ -575,7 +536,7 @@ public struct SettingsView: View {
 
                 Section(L10n.settingsPetManagement) {
                     if visiblePets.isEmpty {
-                        Text(searchKeyword.isEmpty ? "暂无宠物" : "没有匹配的宠物")
+                        Text(searchKeyword.isEmpty ? L10n.tr("settings.pets.empty") : L10n.tr("settings.pets.no_match"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -583,7 +544,7 @@ public struct SettingsView: View {
                     ForEach(visiblePets) { pet in
                     if editingPetID == pet.id {
                         VStack(alignment: .leading, spacing: 12) {
-                            collapsibleSection("基础属性", icon: "slider.horizontal.3", isExpanded: $editBasicExpanded) {
+                            collapsibleSection(L10n.tr("settings.pet.basic"), icon: "slider.horizontal.3", isExpanded: $editBasicExpanded) {
                                 formRow(L10n.settingsPetManagementName) {
                                     TextField("", text: $editName)
                                         .textFieldStyle(.roundedBorder)
@@ -670,7 +631,7 @@ public struct SettingsView: View {
                             Divider()
 
                             // ── 气泡文字（可折叠） ──
-                            collapsibleSection("气泡文字", icon: "text.bubble", isExpanded: $editLanguageExpanded) {
+                            collapsibleSection(L10n.tr("settings.pet.bubbles"), icon: "text.bubble", isExpanded: $editLanguageExpanded) {
                                 if let packDirectory = spritePackDirectory(for: editAppearance.packID) {
                                     LanguagePackEditor(
                                         directory: packDirectory,
@@ -681,26 +642,26 @@ public struct SettingsView: View {
                                         showError = true
                                     }
                                 } else {
-                                    Text("当前外观缺少可用的语言模板。")
+                                    Text(L10n.tr("settings.pet.language_missing"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
 
                             // ── 音效设置（可折叠，即时保存） ──
-                            collapsibleSection("音效设置", icon: "speaker.wave.2", isExpanded: $editSoundExpanded) {
-                                Toggle("独立设置（不跟随全局）", isOn: $editUsesCustomSound)
+                            collapsibleSection(L10n.tr("settings.pet.sound"), icon: "speaker.wave.2", isExpanded: $editSoundExpanded) {
+                                Toggle(L10n.tr("settings.pet.sound_custom"), isOn: $editUsesCustomSound)
                                     .onChange(of: editUsesCustomSound) { _, _ in
                                         schedulePetSoundSave(for: pet.id, immediate: true)
                                     }
 
                                 if editUsesCustomSound {
-                                    Toggle("启用音效", isOn: $editSoundEnabled)
+                                    Toggle(L10n.tr("settings.pet.sound_enabled"), isOn: $editSoundEnabled)
                                         .onChange(of: editSoundEnabled) { _, _ in
                                             schedulePetSoundSave(for: pet.id, immediate: true)
                                         }
 
-                                    formRow("音量") {
+                                    formRow(L10n.tr("settings.pet.volume")) {
                                         Slider(value: $editSoundVolume, in: 0...1)
                                             .disabled(!editSoundEnabled)
                                             .onChange(of: editSoundVolume) { _, _ in
@@ -713,28 +674,28 @@ public struct SettingsView: View {
                                     }
                                     .opacity(editSoundEnabled ? 1 : 0.6)
                                 } else {
-                                    Text("跟随全局：\(soundEnabled ? "已启用" : "已关闭")，音量 \(Int(soundVolume * 100))%")
+                                    Text(String(format: L10n.tr("settings.pet.follow_global"), soundEnabled ? L10n.tr("settings.pet.sound_on") : L10n.tr("settings.pet.sound_off"), Int(soundVolume * 100)))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
 
-                            collapsibleSection("重置选项", icon: "arrow.counterclockwise", isExpanded: $editResetExpanded) {
+                            collapsibleSection(L10n.tr("settings.pet.reset"), icon: "arrow.counterclockwise", isExpanded: $editResetExpanded) {
                                 HStack(spacing: 10) {
-                                    Button("还原语言") {
+                                    Button(L10n.tr("settings.pet.reset_language")) {
                                         pendingResetPetID = pet.id
                                         showResetLanguageConfirm = true
                                     }
                                     .buttonStyle(.bordered)
                                     .disabled(pet.customLanguage == nil)
 
-                                    Button("还原属性") {
+                                    Button(L10n.tr("settings.pet.reset_attributes")) {
                                         pendingResetPetID = pet.id
                                         showResetAttributesConfirm = true
                                     }
                                     .buttonStyle(.bordered)
 
-                                    Button("全部还原") {
+                                    Button(L10n.tr("settings.pet.reset_all")) {
                                         pendingResetPetID = pet.id
                                         showResetAllConfirm = true
                                     }
@@ -874,39 +835,39 @@ public struct SettingsView: View {
                         pendingRemoveID = nil
                     }
                 }
-                .alert("确定还原语言设置？", isPresented: $showResetLanguageConfirm) {
-                    Button("还原", role: .destructive) {
+                .alert(L10n.tr("settings.pet.reset_language_confirm"), isPresented: $showResetLanguageConfirm) {
+                    Button(L10n.tr("settings.common.restore"), role: .destructive) {
                         if let id = pendingResetPetID {
                             onResetLanguage?(id)
                             refreshPetProfiles(reloadEditingPetID: id)
                         }
                         pendingResetPetID = nil
                     }
-                    Button("取消", role: .cancel) {
+                    Button(L10n.tr("settings.common.cancel"), role: .cancel) {
                         pendingResetPetID = nil
                     }
                 }
-                .alert("确定还原所有属性到默认？", isPresented: $showResetAttributesConfirm) {
-                    Button("还原", role: .destructive) {
+                .alert(L10n.tr("settings.pet.reset_attributes_confirm"), isPresented: $showResetAttributesConfirm) {
+                    Button(L10n.tr("settings.common.restore"), role: .destructive) {
                         if let id = pendingResetPetID {
                             onResetAttributes?(id)
                             refreshPetProfiles(reloadEditingPetID: id)
                         }
                         pendingResetPetID = nil
                     }
-                    Button("取消", role: .cancel) {
+                    Button(L10n.tr("settings.common.cancel"), role: .cancel) {
                         pendingResetPetID = nil
                     }
                 }
-                .alert("确定还原所有设置到默认？这将清除语言、音效、属性的所有自定义。", isPresented: $showResetAllConfirm) {
-                    Button("全部还原", role: .destructive) {
+                .alert(L10n.tr("settings.pet.reset_all_confirm"), isPresented: $showResetAllConfirm) {
+                    Button(L10n.tr("settings.pet.reset_all"), role: .destructive) {
                         if let id = pendingResetPetID {
                             onResetAll?(id)
                             refreshPetProfiles(reloadEditingPetID: id)
                         }
                         pendingResetPetID = nil
                     }
-                    Button("取消", role: .cancel) {
+                    Button(L10n.tr("settings.common.cancel"), role: .cancel) {
                         pendingResetPetID = nil
                     }
                 }
@@ -917,7 +878,7 @@ public struct SettingsView: View {
 
                 Section(L10n.settingsSpritePacks) {
                     if visibleSpritePackItems.isEmpty {
-                        Text(spritePackItems.isEmpty ? L10n.settingsNoSpritePacks : "没有匹配的外观包")
+                        Text(spritePackItems.isEmpty ? L10n.settingsNoSpritePacks : L10n.tr("settings.sprites.no_match"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
@@ -951,17 +912,21 @@ public struct SettingsView: View {
             }
 
             if searchResults.visibleSections.contains(.chatAppearance) {
-                Section("聊天窗口") {
+                Section(L10n.tr("settings.chat.section")) {
                     Toggle(isOn: $chatWindowTranslucencyEnabled) {
-                        Label("半透明", systemImage: "rectangle.on.rectangle")
+                        Label(L10n.tr("settings.chat.translucent"), systemImage: "rectangle.on.rectangle")
                     }
                     .onChange(of: chatWindowTranslucencyEnabled) { _, newValue in
+                        // Fresh profiles sit at 100%, where translucency changes nothing visible.
+                        if newValue, chatWindowOpacity >= ChatAppearanceSettings.maximumOpacity {
+                            chatWindowOpacity = 0.85
+                        }
                         saveChatAppearance(enabled: newValue, opacity: chatWindowOpacity)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Label("透明度", systemImage: "circle.lefthalf.filled")
+                            Label(L10n.tr("settings.chat.opacity"), systemImage: "circle.lefthalf.filled")
                             Spacer()
                             Text("\(Int((chatWindowOpacity * 100).rounded()))%")
                                 .font(.caption.monospacedDigit())
@@ -992,18 +957,18 @@ public struct SettingsView: View {
             if searchResults.visibleSections.contains(.desktopAwareness) {
                 let visibleDesktopRuleIndices = searchResults.desktopRuleIndices
 
-                Section("桌面感知") {
-                Toggle("启用桌面感知", isOn: $desktopAwarenessEnabled)
+                Section(L10n.tr("settings.desktop.section")) {
+                Toggle(L10n.tr("settings.desktop.enable"), isOn: $desktopAwarenessEnabled)
                     .onChange(of: desktopAwarenessEnabled) { _, newValue in
                         onSetDesktopAwarenessEnabled(newValue)
                     }
 
-                Text("为不同应用类别配置动画、气泡文案和匹配的 Bundle ID。")
+                Text(L10n.tr("settings.desktop.hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 if visibleDesktopRuleIndices.isEmpty {
-                    Text("暂无规则")
+                    Text(L10n.tr("settings.desktop.no_rules"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 4)
@@ -1034,7 +999,7 @@ public struct SettingsView: View {
                     Button {
                         addDesktopAwarenessRule()
                     } label: {
-                        Label("添加规则", systemImage: "plus")
+                        Label(L10n.tr("settings.desktop.add_rule"), systemImage: "plus")
                     }
 
                     Spacer()
@@ -1045,7 +1010,7 @@ public struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Button("保存") {
+                    Button(L10n.tr("settings.common.save")) {
                         saveDesktopAwarenessRules()
                     }
                     .buttonStyle(.borderedProminent)
@@ -1055,48 +1020,48 @@ public struct SettingsView: View {
             }
 
             if searchResults.visibleSections.contains(.weatherAwareness) {
-                Section("天气感知") {
-                Toggle("启用天气感知", isOn: $weatherAwarenessEnabled)
+                Section(L10n.tr("settings.weather.section")) {
+                Toggle(L10n.tr("settings.weather.enable"), isOn: $weatherAwarenessEnabled)
                     .onChange(of: weatherAwarenessEnabled) { _, newValue in
                         onSetWeatherAwarenessEnabled(newValue)
                     }
 
-                Text("根据当前天气和时段调整宠物心情与待机动作。天气变化时显示气泡。")
+                Text(L10n.tr("settings.weather.hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 if let currentWeatherSummary, !currentWeatherSummary.isEmpty {
                     HStack {
-                        Text("当前天气：")
+                        Text(L10n.tr("settings.weather.current"))
                             .font(.subheadline)
                         Text(currentWeatherSummary)
                             .font(.subheadline.weight(.medium))
                     }
                 } else {
-                    Text(weatherAwarenessEnabled ? "正在等待天气数据…" : "天气感知已关闭")
+                    Text(weatherAwarenessEnabled ? L10n.tr("settings.weather.waiting") : L10n.tr("settings.weather.off"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
 
                 if weatherAwarenessEnabled {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("位置坐标（留空则自动通过 IP 定位）")
+                        Text(L10n.tr("settings.weather.coords_hint"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         HStack {
-                            Text("纬度")
+                            Text(L10n.tr("settings.weather.latitude"))
                                 .font(.caption)
                                 .frame(width: 30)
-                            TextField("如 39.9", text: $weatherLatitude)
+                            TextField(L10n.tr("settings.weather.lat_placeholder"), text: $weatherLatitude)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 100)
-                            Text("经度")
+                            Text(L10n.tr("settings.weather.longitude"))
                                 .font(.caption)
                                 .frame(width: 30)
-                            TextField("如 116.4", text: $weatherLongitude)
+                            TextField(L10n.tr("settings.weather.lon_placeholder"), text: $weatherLongitude)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 100)
-                            Button("保存") {
+                            Button(L10n.tr("settings.common.save")) {
                                 let lat = Double(weatherLatitude)
                                 let lon = Double(weatherLongitude)
                                 onSaveWeatherLocation(lat, lon)
@@ -1106,13 +1071,13 @@ public struct SettingsView: View {
                     }
 
                     HStack {
-                        Text("刷新间隔")
+                        Text(L10n.tr("settings.weather.interval"))
                             .font(.caption)
                         Picker("", selection: $weatherRefreshMinutes) {
-                            Text("30 分钟").tag(30)
-                            Text("1 小时").tag(60)
-                            Text("2 小时").tag(120)
-                            Text("4 小时").tag(240)
+                            Text(L10n.tr("settings.weather.minutes_30")).tag(30)
+                            Text(L10n.tr("settings.weather.hour_1")).tag(60)
+                            Text(L10n.tr("settings.weather.hour_2")).tag(120)
+                            Text(L10n.tr("settings.weather.hour_4")).tag(240)
                         }
                         .pickerStyle(.segmented)
                         .frame(width: 300)
@@ -1126,19 +1091,19 @@ public struct SettingsView: View {
             }
 
             if searchResults.visibleSections.contains(.sound) {
-                Section("音效") {
-                Toggle("启用音效", isOn: $soundEnabled)
+                Section(L10n.tr("settings.sound.section")) {
+                Toggle(L10n.tr("settings.sound.enable"), isOn: $soundEnabled)
                     .onChange(of: soundEnabled) { _, newValue in
                         onSetSoundEnabled(newValue)
                     }
 
-                Text("每只宠物可在「宠物管理」中单独设置音效。")
+                Text(L10n.tr("settings.sound.hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 if soundEnabled {
                     HStack {
-                        Text("音量")
+                        Text(L10n.tr("settings.sound.volume"))
                         Slider(value: $soundVolume, in: 0...1)
                             .onChange(of: soundVolume) { _, newValue in
                                 onSetSoundVolume(Float(newValue))
@@ -1184,7 +1149,7 @@ public struct SettingsView: View {
                     }
 
                     if let aiConfigSaveError {
-                        Text("配置保存失败：\(aiConfigSaveError)")
+                        Text(String(format: L10n.tr("settings.ai.save_failed"), aiConfigSaveError ?? ""))
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
@@ -1216,7 +1181,7 @@ public struct SettingsView: View {
                     }
 
                     if aiBackend == .openAICompatible {
-                        LabeledContent("API 密钥") {
+                        LabeledContent(L10n.tr("settings.ai.api_key")) {
                             SecureField("sk-…", text: $openAIApiKey)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: openAIApiKey) { _, _ in
@@ -1228,7 +1193,7 @@ public struct SettingsView: View {
                 } header: {
                     Text(L10n.settingsAI)
                 } footer: {
-                    Text("配置宠物对话使用的本地或远程大模型服务。OpenAI 方式走标准 Chat Completions；API 密钥将使用 Bearer 鉴权，留空则不发送 Authorization（适合本地代理）。MCP servers 支持 JSON 数组，或 { \"mcpServers\": { ... } } 对象格式；当前支持 stdio 和 streamable_http。MCP 和系统提示词通过「更多」的 JSON 文档编辑；其余修改会自动保存。")
+                    Text(L10n.tr("settings.ai.backend_hint"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1236,13 +1201,13 @@ public struct SettingsView: View {
 
             if searchResults.visibleSections.contains(.remoteMemory) {
                 Section {
-                    Toggle("启用远程记忆", isOn: $memoryWorkerEnabled)
+                    Toggle(L10n.tr("settings.memory.enable"), isOn: $memoryWorkerEnabled)
                         .onChange(of: memoryWorkerEnabled) { _, _ in
                             saveAIMemoryConfig(immediate: true)
                         }
 
                     Group {
-                        LabeledContent("服务地址") {
+                        LabeledContent(L10n.tr("settings.memory.endpoint")) {
                             TextField("https://memory.example.com", text: $memoryWorkerEndpoint)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: memoryWorkerEndpoint) { _, _ in
@@ -1250,10 +1215,10 @@ public struct SettingsView: View {
                                 }
                         }
 
-                        LabeledContent("鉴权方式") {
+                        LabeledContent(L10n.tr("settings.memory.auth")) {
                             Picker("", selection: $memoryWorkerAuthMode) {
                                 Text("Bearer").tag("bearer")
-                                Text("签名").tag("signed")
+                                Text(L10n.tr("settings.memory.auth_signed")).tag("signed")
                             }
                             .labelsHidden()
                             .pickerStyle(.segmented)
@@ -1264,7 +1229,7 @@ public struct SettingsView: View {
                         }
 
                         if memoryWorkerAuthMode == "bearer" {
-                            LabeledContent("Bearer 令牌") {
+                            LabeledContent(L10n.tr("settings.memory.auth_bearer")) {
                                 SecureField("Token", text: $memoryWorkerSecret)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: memoryWorkerSecret) { _, _ in
@@ -1272,7 +1237,7 @@ public struct SettingsView: View {
                                     }
                             }
                         } else if memoryWorkerAuthMode == "signed" {
-                            LabeledContent("签名密钥") {
+                            LabeledContent(L10n.tr("settings.memory.secret")) {
                                 SecureField("API_SECRET", text: $memoryWorkerSecret)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: memoryWorkerSecret) { _, _ in
@@ -1281,7 +1246,7 @@ public struct SettingsView: View {
                             }
                         }
 
-                        LabeledContent("命名空间 (Scope)") {
+                        LabeledContent(L10n.tr("settings.memory.scope")) {
                             TextField("general", text: $memoryWorkerScope)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: memoryWorkerScope) { _, _ in
@@ -1289,7 +1254,7 @@ public struct SettingsView: View {
                                 }
                         }
 
-                        LabeledContent("每次召回条数") {
+                        LabeledContent(L10n.tr("settings.memory.limit")) {
                             HStack(spacing: 8) {
                                 TextField("5", value: $memoryWorkerQueryLimit, format: .number)
                                     .textFieldStyle(.roundedBorder)
@@ -1297,7 +1262,7 @@ public struct SettingsView: View {
                                     .onChange(of: memoryWorkerQueryLimit) { _, _ in
                                         saveAIMemoryConfig()
                                     }
-                                Text("条（1–100）")
+                                Text(L10n.tr("settings.memory.limit_suffix"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
@@ -1306,34 +1271,34 @@ public struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 10) {
-                                Button("测试读取") {
+                                Button(L10n.tr("settings.memory.test_read")) {
                                     Task { @MainActor in
-                                        memoryWorkerConnectionMessage = "查询中…"
+                                        memoryWorkerConnectionMessage = L10n.tr("settings.memory.reading")
                                         memoryWorkerConnectionFailed = false
 
                                         if let error = await onTestAIMemoryConnection(),
                                            !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            memoryWorkerConnectionMessage = "失败：\(error)"
+                                            memoryWorkerConnectionMessage = String(format: L10n.tr("settings.memory.failed"), error)
                                             memoryWorkerConnectionFailed = true
                                         } else {
-                                            memoryWorkerConnectionMessage = "成功"
+                                            memoryWorkerConnectionMessage = L10n.tr("settings.memory.ok")
                                             memoryWorkerConnectionFailed = false
                                         }
                                     }
                                 }
                                 .buttonStyle(.bordered)
 
-                                Button("测试写入") {
+                                Button(L10n.tr("settings.memory.test_write")) {
                                     Task { @MainActor in
-                                        memoryWorkerWriteMessage = "写入中…"
+                                        memoryWorkerWriteMessage = L10n.tr("settings.memory.writing")
                                         memoryWorkerWriteFailed = false
 
                                         if let error = await onTestAIMemoryWrite(),
                                            !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            memoryWorkerWriteMessage = "失败：\(error)"
+                                            memoryWorkerWriteMessage = String(format: L10n.tr("settings.memory.failed"), error)
                                             memoryWorkerWriteFailed = true
                                         } else {
-                                            memoryWorkerWriteMessage = "成功"
+                                            memoryWorkerWriteMessage = L10n.tr("settings.memory.ok")
                                             memoryWorkerWriteFailed = false
                                         }
                                     }
@@ -1344,14 +1309,14 @@ public struct SettingsView: View {
                             }
 
                             if let memoryWorkerConnectionMessage {
-                                Text("读取：\(memoryWorkerConnectionMessage)")
+                                Text(String(format: L10n.tr("settings.memory.read_prefix"), memoryWorkerConnectionMessage))
                                     .font(.caption)
                                     .foregroundStyle(memoryWorkerConnectionFailed ? .red : .green)
                                     .lineLimit(2)
                             }
 
                             if let memoryWorkerWriteMessage {
-                                Text("写入：\(memoryWorkerWriteMessage)")
+                                Text(String(format: L10n.tr("settings.memory.write_prefix"), memoryWorkerWriteMessage))
                                     .font(.caption)
                                     .foregroundStyle(memoryWorkerWriteFailed ? .red : .green)
                                     .lineLimit(2)
@@ -1361,9 +1326,9 @@ public struct SettingsView: View {
                     .disabled(!memoryWorkerEnabled)
                     .opacity(memoryWorkerEnabled ? 1 : 0.45)
                 } header: {
-                    Text("远程记忆")
+                    Text(L10n.tr("settings.memory.section"))
                 } footer: {
-                    Text("把宠物的长期记忆同步到远程 Worker，实现多设备共享。服务端需实现 /memory/query 与 /memory/write 接口。")
+                    Text(L10n.tr("settings.memory.hint"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1404,7 +1369,7 @@ public struct SettingsView: View {
                             }
                     }
 
-                    SecureField("Webhook Secret (可选)", text: $webhookSecret)
+                    SecureField(L10n.tr("settings.notifications.webhook_secret"), text: $webhookSecret)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: webhookSecret) { _, _ in
                             scheduleNotificationConfigSave()
@@ -1423,13 +1388,13 @@ public struct SettingsView: View {
 
                 Section(L10n.settingsPlugins) {
                 HStack {
-                    Text("创建自己的 JSON 插件模板")
+                    Text(L10n.tr("settings.plugins.template_hint"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
                     Spacer()
 
-                    Button("创建插件") {
+                    Button(L10n.tr("settings.plugins.create")) {
                         if newPluginName.isEmpty {
                             newPluginName = "My Plugin"
                         }
@@ -1442,14 +1407,14 @@ public struct SettingsView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
-                        Text("筛选关键词：\(searchKeyword)")
+                        Text(String(format: L10n.tr("settings.plugins.filter"), searchKeyword))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if visiblePlugins.isEmpty {
-                    Text(pluginSettingsViewModel.plugins.isEmpty ? L10n.settingsNoPlugins : "没有匹配的插件")
+                    Text(pluginSettingsViewModel.plugins.isEmpty ? L10n.settingsNoPlugins : L10n.tr("settings.plugins.no_match"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
@@ -1469,7 +1434,7 @@ public struct SettingsView: View {
                                             .foregroundStyle(.secondary)
 
                                         if plugin.isBuiltIn {
-                                            Text("内建")
+                                            Text(L10n.tr("settings.plugins.builtin"))
                                                 .font(.caption2)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
@@ -1495,12 +1460,12 @@ public struct SettingsView: View {
                                 .labelsHidden()
                             }
                             .contextMenu {
-                                Button("在 Finder 中显示") {
+                                Button(L10n.tr("settings.plugins.reveal")) {
                                     onRevealPluginInFinder(plugin.id)
                                 }
 
                                 if plugin.isDeclarative, plugin.directory != nil {
-                                    Button(isEditingPlugin ? "收起触发规则" : "编辑触发规则") {
+                                    Button(isEditingPlugin ? L10n.tr("settings.plugins.rules_collapse") : L10n.tr("settings.plugins.rules_edit")) {
                                         togglePluginEditor(for: plugin.id)
                                     }
                                 }
@@ -1508,7 +1473,7 @@ public struct SettingsView: View {
                                 if !plugin.isBuiltIn {
                                     Divider()
 
-                                    Button("卸载插件", role: .destructive) {
+                                    Button(L10n.tr("settings.plugins.uninstall"), role: .destructive) {
                                         pendingPluginDeleteID = plugin.id
                                         showPluginDeleteConfirm = true
                                     }
@@ -1541,15 +1506,14 @@ public struct SettingsView: View {
 
                 Section(L10n.settingsCapabilities) {
                     if visibleCapabilityIndices.isEmpty {
-                        Text(searchKeyword.isEmpty ? "暂无能力项" : "没有匹配的能力项")
+                        Text(searchKeyword.isEmpty ? L10n.tr("settings.capability.empty") : L10n.tr("settings.capability.no_match"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     }
 
                     ForEach(visibleCapabilityIndices, id: \.self) { index in
-                        let itemBinding = $capabilityItems[index]
-                        let item = itemBinding.wrappedValue
+                        let item = capabilityItems[index]
                     HStack(alignment: .center, spacing: 14) {
                         Circle()
                             .fill(statusColor(for: item.status))
@@ -1565,20 +1529,18 @@ public struct SettingsView: View {
                         }
 
                         Spacer()
-
-                        Toggle("", isOn: itemBinding.isEnabled)
-                            .labelsHidden()
-                            .onChange(of: itemBinding.wrappedValue.isEnabled) { _, newValue in
-                                itemBinding.status.wrappedValue = newValue ? .active : .inactive
-                            }
                     }
                     .padding(.vertical, 6)
+                    }
+
+                    if visibleCapabilityIndices.isEmpty || searchKeyword.isEmpty {
+                        shortcutPermissionRow
+                    }
                 }
-            }
             }
         }
         .listStyle(.inset)
-        .searchable(text: $settingsSearchText, placement: .toolbar, prompt: "搜索设置项")
+        .searchable(text: $settingsSearchText, placement: .toolbar, prompt: L10n.tr("settings.search.prompt"))
         .navigationTitle(L10n.settingsTitle)
         .frame(minWidth: 420, minHeight: 360)
         .alert(L10n.settingsSpritePacksImportError, isPresented: $showError) {
@@ -1601,12 +1563,12 @@ public struct SettingsView: View {
                 }
             }
 
-            Button("Cancel", role: .cancel) {
+            Button(L10n.settingsPetManagementCancel, role: .cancel) {
                 pendingDeleteID = nil
             }
         }
-        .alert("确认卸载插件？", isPresented: $showPluginDeleteConfirm) {
-            Button("卸载插件", role: .destructive) {
+        .alert(L10n.tr("settings.plugins.uninstall_confirm"), isPresented: $showPluginDeleteConfirm) {
+            Button(L10n.tr("settings.plugins.uninstall"), role: .destructive) {
                 guard let id = pendingPluginDeleteID else {
                     return
                 }
@@ -1625,14 +1587,20 @@ public struct SettingsView: View {
                 }
             }
 
-            Button("取消", role: .cancel) {
+            Button(L10n.tr("settings.common.cancel"), role: .cancel) {
                 pendingPluginDeleteID = nil
             }
         } message: {
-            Text("卸载后将删除该插件目录，且无法恢复。")
+            Text(L10n.tr("settings.plugins.uninstall_detail"))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityGranted = AXIsProcessTrusted()
         }
         .onAppear {
             liveAIStatus = aiStatusProvider()
+            accessibilityGranted = AXIsProcessTrusted()
+            // Pet size can change from the status-bar menu while this surface stays cached.
+            petProfiles = loadPetProfiles()
         }
         .task {
             await pluginSettingsViewModel.refresh()
@@ -1644,9 +1612,10 @@ public struct SettingsView: View {
                 pendingAIConfigSaveTask?.cancel()
                 pendingAIConfigSaveTask = nil
             }
-            pendingAIMemorySaveTask?.cancel()
-            pendingNotificationSaveTask?.cancel()
-            pendingPetSoundSaveTask?.cancel()
+            // A pending debounce is an edit that has not been saved yet: write it, do not drop it.
+            if pendingAIMemorySaveTask != nil { saveAIMemoryConfig(immediate: true) }
+            if pendingNotificationSaveTask != nil { scheduleNotificationConfigSave(immediate: true) }
+            if let petID = pendingPetSoundPetID { schedulePetSoundSave(for: petID, immediate: true) }
         }
         .sheet(isPresented: $showPluginCreator) {
             pluginCreatorSheet
@@ -1662,16 +1631,16 @@ public struct SettingsView: View {
 
     private var pluginCreatorSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("创建插件")
+            Text(L10n.tr("settings.plugins.create_title"))
                 .font(.title3.weight(.semibold))
 
-            TextField("插件名称", text: $newPluginName)
+            TextField(L10n.tr("settings.plugins.name"), text: $newPluginName)
                 .textFieldStyle(.roundedBorder)
 
-            TextField("描述", text: $newPluginDescription)
+            TextField(L10n.tr("settings.plugins.description"), text: $newPluginDescription)
                 .textFieldStyle(.roundedBorder)
 
-            Picker("模板类型", selection: $selectedPluginTemplate) {
+            Picker(L10n.tr("settings.plugins.template_type"), selection: $selectedPluginTemplate) {
                 ForEach(PluginTemplateOption.allCases) { option in
                     Text(option.title).tag(option)
                 }
@@ -1681,15 +1650,15 @@ public struct SettingsView: View {
             HStack {
                 Spacer()
 
-                Button("取消") {
+                Button(L10n.tr("settings.common.cancel")) {
                     showPluginCreator = false
                 }
 
-                Button("创建") {
+                Button(L10n.tr("settings.plugins.create_action")) {
                     let name = newPluginName.trimmingCharacters(in: .whitespacesAndNewlines)
                     let description = newPluginDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !name.isEmpty else {
-                        errorMessage = "请输入插件名称"
+                        errorMessage = L10n.tr("settings.plugins.name_required")
                         showError = true
                         return
                     }
@@ -1801,49 +1770,43 @@ public struct SettingsView: View {
         )
     }
 
-    private func settingsEditorButton(
-        status: String,
-        description: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(status)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                    Text(description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.secondary.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.secondary.opacity(0.18))
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     private func saveChatAppearance(enabled: Bool, opacity: Double) {
         onSaveChatAppearance(enabled, Self.normalizedChatWindowOpacity(opacity))
     }
 
     private static func normalizedChatWindowOpacity(_ value: Double) -> Double {
         ChatAppearanceSettings.normalizedOpacity(value)
+    }
+
+    /// Global shortcuts (pause companion, quick chat) and the input guard all need Accessibility;
+    /// without this row the app is silently missing them and never says so.
+    @ViewBuilder
+    private var shortcutPermissionRow: some View {
+        if !accessibilityGranted {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 14) {
+                    Circle()
+                        .fill(Color.yellow)
+                        .frame(width: 10, height: 10)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L10n.tr("settings.permissions.title"))
+                            .font(.headline)
+                        Text(L10n.tr("settings.permissions.detail"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button(L10n.tr("settings.permissions.open")) {
+                        onRequestAccessibility()
+                        accessibilityGranted = AXIsProcessTrusted()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
     }
 
     private func statusColor(for status: CapabilityItemStatus) -> Color {
@@ -1887,7 +1850,7 @@ public struct SettingsView: View {
         case .ollama:
             return L10n.settingsAIBackendOllama
         case .openAICompatible:
-            return "OpenAI 方式"
+            return L10n.tr("settings.ai.backend_openai")
         }
     }
 
@@ -1965,6 +1928,15 @@ public struct SettingsView: View {
             return message
         }
         guard let patch = parsed.patch else { return nil }
+        // Validate before assigning: a rejected patch must leave the form exactly as it was.
+        var normalizedServers: String?
+        if let servers = patch.mcpServersJSON {
+            let normalized = servers.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let validationError = MCPSettingsSummary.validationError(for: normalized) {
+                return "MCP: \(validationError)"
+            }
+            normalizedServers = normalized
+        }
         if let backendText = patch.backend, let mapped = AIEngine.AIBackend(rawValue: backendText) {
             aiBackend = mapped
             ollamaModel = AIModelSelection.resolvedModel(ollamaModel, for: mapped)
@@ -1973,13 +1945,7 @@ public struct SettingsView: View {
         if let model = patch.model { ollamaModel = model }
         if let apiKey = patch.apiKey { openAIApiKey = apiKey }
         if let systemPrompt = patch.systemPrompt { aiSystemPrompt = systemPrompt }
-        if let servers = patch.mcpServersJSON {
-            let normalized = servers.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let validationError = MCPSettingsSummary.validationError(for: normalized) {
-                return "MCP: \(validationError)"
-            }
-            mcpServersJSON = normalized
-        }
+        if let servers = normalizedServers { mcpServersJSON = servers }
         if patch.touchedAIKeys {
             scheduleAIConfigSave(immediate: true)
         }
@@ -2012,6 +1978,7 @@ public struct SettingsView: View {
 
     private func schedulePetSoundSave(for petID: UUID, immediate: Bool = false) {
         pendingPetSoundSaveTask?.cancel()
+        pendingPetSoundPetID = petID
         let usesCustomSound = editUsesCustomSound
         let enabled = editSoundEnabled
         let volume = Float(editSoundVolume)
@@ -2026,6 +1993,7 @@ public struct SettingsView: View {
 
         guard !immediate else {
             performSave()
+            pendingPetSoundPetID = nil
             return
         }
 
@@ -2033,6 +2001,7 @@ public struct SettingsView: View {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
             performSave()
+            pendingPetSoundPetID = nil
         }
     }
 
@@ -2336,7 +2305,7 @@ public struct SettingsView: View {
         if let error = onSaveDesktopAwarenessRules(rulesToSave) {
             desktopAwarenessStatusMessage = error
         } else {
-            desktopAwarenessStatusMessage = "已保存"
+            desktopAwarenessStatusMessage = L10n.tr("settings.saved")
         }
     }
 
@@ -2426,7 +2395,7 @@ private struct DesktopAwarenessRuleEditor: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle)
                         .font(.headline)
-                    Text("\(rule.bundleIdPatterns.filter { !$0.isEmpty }.count) 个 Bundle ID · \(rule.bubbleTexts.filter { !$0.isEmpty }.count) 条气泡")
+                    Text(String(format: L10n.tr("settings.desktop.rule_summary"), rule.bundleIdPatterns.filter { !$0.isEmpty }.count, rule.bubbleTexts.filter { !$0.isEmpty }.count))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -2455,35 +2424,35 @@ private struct DesktopAwarenessRuleEditor: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("分类")
+                        Text(L10n.tr("settings.desktop.category"))
                             .frame(width: 72, alignment: .leading)
-                        TextField("例如：coding", text: $rule.category)
+                        TextField(L10n.tr("settings.desktop.category_hint"), text: $rule.category)
                             .textFieldStyle(.roundedBorder)
                     }
 
                     HStack(alignment: .top) {
-                        Text("动画")
+                        Text(L10n.tr("settings.desktop.animation"))
                             .frame(width: 72, alignment: .leading)
                         VStack(alignment: .leading, spacing: 6) {
-                            Picker("动画", selection: animationBinding) {
+                            Picker(L10n.tr("settings.desktop.animation"), selection: animationBinding) {
                                 ForEach(availableAnimations, id: \.self) { animation in
                                     Text(animation).tag(animation)
                                 }
                             }
                             .labelsHidden()
 
-                            TextField("自定义动画名", text: animationBinding)
+                            TextField(L10n.tr("settings.desktop.animation_custom"), text: animationBinding)
                                 .textFieldStyle(.roundedBorder)
                         }
                     }
 
                     HStack {
-                        Text("间隔")
+                        Text(L10n.tr("settings.desktop.interval"))
                             .frame(width: 72, alignment: .leading)
                         TextField("30", value: $rule.bubbleInterval, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 100)
-                        Text("秒")
+                        Text(L10n.tr("settings.desktop.seconds"))
                             .foregroundStyle(.secondary)
                     }
 
@@ -2494,8 +2463,8 @@ private struct DesktopAwarenessRuleEditor: View {
                     )
 
                     EditableStringList(
-                        title: "气泡文案",
-                        placeholder: "正在工作中~",
+                        title: L10n.tr("settings.desktop.bubbles"),
+                        placeholder: L10n.tr("settings.desktop.bubble_example"),
                         items: $rule.bubbleTexts
                     )
                 }
@@ -2507,7 +2476,7 @@ private struct DesktopAwarenessRuleEditor: View {
 
     private var displayTitle: String {
         let trimmed = rule.category.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "未命名规则" : trimmed
+        return trimmed.isEmpty ? L10n.tr("settings.desktop.unnamed") : trimmed
     }
 
     private var animationBinding: Binding<String> {
@@ -2546,7 +2515,7 @@ private struct EditableStringList: View {
             Button {
                 items.append("")
             } label: {
-                Label("添加", systemImage: "plus")
+                Label(L10n.tr("settings.desktop.add_action"), systemImage: "plus")
                     .font(.caption)
             }
             .buttonStyle(.borderless)
@@ -2588,13 +2557,13 @@ private struct LanguagePackEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("气泡文字配置")
+                    Text(L10n.tr("settings.language.section"))
                         .font(.subheadline.weight(.semibold))
-                    Text("配置宠物在执行不同动作时显示的气泡文字（不影响动作本身）")
+                    Text(L10n.tr("settings.language.hint"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let pet {
-                        Text("当前覆盖对象：\(pet.name)")
+                        Text(String(format: L10n.tr("settings.language.target"), pet.name))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -2602,14 +2571,14 @@ private struct LanguagePackEditor: View {
 
                 Spacer()
 
-                Button("保存") {
+                Button(L10n.tr("settings.common.save")) {
                     saveManifest()
                 }
                 .buttonStyle(.borderedProminent)
             }
 
             if actions.isEmpty {
-                Text("暂无语言配置")
+                Text(L10n.tr("settings.language.empty"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -2621,7 +2590,7 @@ private struct LanguagePackEditor: View {
 
                         ForEach(Array(action.texts.indices), id: \.self) { index in
                             HStack(spacing: 4) {
-                                TextField("气泡文字", text: binding(for: action.id, textIndex: index))
+                                TextField(L10n.tr("settings.language.bubbles"), text: binding(for: action.id, textIndex: index))
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption)
 
@@ -2638,7 +2607,7 @@ private struct LanguagePackEditor: View {
                         Button {
                             addText(to: action.id)
                         } label: {
-                            Label("添加", systemImage: "plus")
+                            Label(L10n.tr("settings.language.add"), systemImage: "plus")
                                 .font(.caption2)
                         }
                         .buttonStyle(.borderless)
@@ -2698,7 +2667,7 @@ private struct LanguagePackEditor: View {
                 .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
             statusMessage = nil
         } catch {
-            onError("加载语言包失败：\(error.localizedDescription)")
+            onError(String(format: L10n.tr("settings.language.load_failed"), error.localizedDescription))
         }
     }
 
@@ -2712,18 +2681,18 @@ private struct LanguagePackEditor: View {
         }
 
         if trimmedEntries.contains(where: { $0.key.isEmpty }) {
-            onError("动作名不能为空")
+            onError(L10n.tr("settings.language.action_required"))
             return
         }
 
         let keys = trimmedEntries.map(\.key)
         if Set(keys).count != keys.count {
-            onError("动作名不能重复")
+            onError(L10n.tr("settings.language.action_duplicate"))
             return
         }
 
         guard let pet else {
-            onError("当前没有可写入语言覆盖的宠物")
+            onError(L10n.tr("settings.language.no_pet"))
             return
         }
 
@@ -2734,11 +2703,11 @@ private struct LanguagePackEditor: View {
             }
         )
         if let error = onSave(pet.id, language.isEmpty ? nil : language) {
-            onError("保存语言包失败：\(error)")
+            onError(String(format: L10n.tr("settings.language.save_failed"), error))
             return
         }
 
-        statusMessage = "已保存到宠物语言覆盖"
+        statusMessage = L10n.tr("settings.language.saved")
     }
 
     private func addText(to actionID: UUID) {
@@ -2794,16 +2763,16 @@ private struct PluginTriggerEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("触发规则")
+                    Text(L10n.tr("settings.plugins.rules_title"))
                         .font(.subheadline.weight(.semibold))
-                    Text("编辑 plugin.json 中的事件、条件与动作")
+                    Text(L10n.tr("settings.plugins.rules_hint"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
-                Button("保存") {
+                Button(L10n.tr("settings.common.save")) {
                     saveManifest()
                 }
                 .buttonStyle(.borderedProminent)
@@ -2814,7 +2783,7 @@ private struct PluginTriggerEditor: View {
                 ForEach(triggerBindings) { $trigger in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            TextField("事件类型", text: $trigger.event)
+                            TextField(L10n.tr("settings.plugins.events"), text: $trigger.event)
                                 .textFieldStyle(.roundedBorder)
 
                             Button {
@@ -2826,11 +2795,11 @@ private struct PluginTriggerEditor: View {
                             .foregroundStyle(.red)
                         }
 
-                        PluginKeyValueEditor(title: "条件", items: $trigger.conditions, keyPlaceholder: "key", valuePlaceholder: "value")
+                        PluginKeyValueEditor(title: L10n.tr("settings.plugins.conditions"), items: $trigger.conditions, keyPlaceholder: "key", valuePlaceholder: "value")
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("动作")
+                                Text(L10n.tr("settings.plugins.actions"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
 
@@ -2839,7 +2808,7 @@ private struct PluginTriggerEditor: View {
                                 Button {
                                     addAction(to: trigger.id)
                                 } label: {
-                                    Label("添加动作", systemImage: "plus")
+                                    Label(L10n.tr("settings.plugins.add_action"), systemImage: "plus")
                                         .font(.caption)
                                 }
                                 .buttonStyle(.borderless)
@@ -2848,7 +2817,7 @@ private struct PluginTriggerEditor: View {
                             ForEach($trigger.actions) { $action in
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
-                                        TextField("动作类型", text: $action.type)
+                                        TextField(L10n.tr("settings.plugins.action_type"), text: $action.type)
                                             .textFieldStyle(.roundedBorder)
 
                                         Button {
@@ -2861,10 +2830,10 @@ private struct PluginTriggerEditor: View {
                                     }
 
                                     PluginKeyValueEditor(
-                                        title: "参数",
+                                        title: L10n.tr("settings.plugins.params"),
                                         items: $action.params,
-                                        keyPlaceholder: "字段名",
-                                        valuePlaceholder: "值"
+                                        keyPlaceholder: L10n.tr("settings.plugins.field"),
+                                        valuePlaceholder: L10n.tr("settings.plugins.value")
                                     )
                                 }
                                 .padding(10)
@@ -2893,12 +2862,12 @@ private struct PluginTriggerEditor: View {
                 Button {
                     addTrigger()
                 } label: {
-                    Label("添加触发规则", systemImage: "plus")
+                    Label(L10n.tr("settings.plugins.add_rule"), systemImage: "plus")
                         .font(.subheadline)
                 }
                 .buttonStyle(.borderless)
             } else {
-                Text("未找到可编辑的 plugin.json")
+                Text(L10n.tr("settings.plugins.no_manifest"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2923,7 +2892,7 @@ private struct PluginTriggerEditor: View {
             statusMessage = nil
         } catch {
             manifest = nil
-            onError("加载插件规则失败：\(error.localizedDescription)")
+            onError(String(format: L10n.tr("settings.plugins.rules_load_failed"), error.localizedDescription))
         }
     }
 
@@ -2955,7 +2924,7 @@ private struct PluginTriggerEditor: View {
         }
 
         guard !manifest.triggers.contains(where: { $0.event.isEmpty }) else {
-            onError("事件类型不能为空")
+            onError(L10n.tr("settings.plugins.event_required"))
             return
         }
 
@@ -2972,12 +2941,12 @@ private struct PluginTriggerEditor: View {
                     return
                 }
 
-                statusMessage = "已保存到 plugin.json"
+                statusMessage = L10n.tr("settings.plugins.rules_saved")
                 onSaved()
                 loadManifest()
             }
         } catch {
-            onError("保存插件规则失败：\(error.localizedDescription)")
+            onError(String(format: L10n.tr("settings.plugins.rules_save_failed"), error.localizedDescription))
         }
     }
 
@@ -3049,7 +3018,7 @@ private struct PluginKeyValueEditor: View {
                 Button {
                     items.append(EditableKeyValueItem())
                 } label: {
-                    Label("添加", systemImage: "plus")
+                    Label(L10n.tr("settings.plugins.add"), systemImage: "plus")
                         .font(.caption2)
                 }
                 .buttonStyle(.borderless)
@@ -3302,11 +3271,11 @@ private enum PluginEditorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyKey:
-            return "键名不能为空"
+            return L10n.tr("settings.plugins.key_required")
         case .emptyActionType:
-            return "动作类型不能为空"
+            return L10n.tr("settings.plugins.type_required")
         case .duplicateKey(let key):
-            return "重复的键名：\(key)"
+            return String(format: L10n.tr("settings.plugins.duplicate_key"), key)
         }
     }
 }
@@ -3319,11 +3288,11 @@ private struct StorageManagementSection: View {
     @State private var isWorking = false
 
     var body: some View {
-        Section("存储管理") {
+        Section(L10n.tr("settings.storage.section")) {
             Text(summary).font(.caption).foregroundStyle(.secondary)
             if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
             HStack {
-                Button("刷新") {
+                Button(L10n.tr("settings.storage.refresh")) {
                     Task { @MainActor in
                         guard !isWorking else { return }
                         isWorking = true
@@ -3331,7 +3300,7 @@ private struct StorageManagementSection: View {
                         isWorking = false
                     }
                 }
-                Button("立即整理") {
+                Button(L10n.tr("settings.storage.tidy")) {
                     Task { @MainActor in
                         guard !isWorking else { return }
                         isWorking = true

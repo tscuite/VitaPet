@@ -24,6 +24,25 @@ final class EventBusTests: XCTestCase {
         await fulfillment(of: [received], timeout: 1.0)
     }
 
+    func testPublish_batchDeliversEveryEventOnce() async {
+        let eventBus = EventBus()
+        let recorder = EventRecorder()
+        let received = expectation(description: "batch subscriber receives every event")
+        received.expectedFulfillmentCount = 3
+
+        _ = await eventBus.subscribe { event in
+            if case let .timerFired(id) = event {
+                await recorder.add(id)
+                received.fulfill()
+            }
+        }
+
+        await eventBus.publish([.timerFired(id: "a"), .timerFired(id: "b"), .timerFired(id: "c")])
+        await fulfillment(of: [received], timeout: 1.0)
+        let ids = await recorder.ids
+        XCTAssertEqual(ids, ["a", "b", "c"])
+    }
+
     func testPublish_dispatchesToMultipleSubscribers() async {
         let eventBus = EventBus()
         let allReceived = expectation(description: "all subscribers receive event")
@@ -161,4 +180,9 @@ private actor EventHandlerBlocker {
     func markPublishReturned() {
         didPublishReturn = true
     }
+}
+
+private actor EventRecorder {
+    var ids: [String] = []
+    func add(_ id: String) { ids.append(id) }
 }

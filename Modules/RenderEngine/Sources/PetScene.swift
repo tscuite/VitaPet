@@ -25,6 +25,9 @@ public final class PetScene: SKScene, @unchecked Sendable {
     private var cachedPlaceholderTexture: SKTexture?
     private var renderWorkload: RenderWorkload = .staticFrame
     private var renderingVisible = true
+    /// The window is on screen (not covered by another app). Same effect as renderingVisible for
+    /// drawing, but it never changes the pose, so coming back needs no reset.
+    private var onScreen = true
     private var deskChoice: DeskChoice?
     private var lastSecureCovering = false
     private var staticRedrawCoordinator = StaticRedrawCoordinator()
@@ -126,7 +129,6 @@ public final class PetScene: SKScene, @unchecked Sendable {
         guard renderingVisible else { return }
         if let livePet {
             guard livePet.hasDesk, !livePet.isHeld else { return }
-            if livePet.isAwayFromDesk { onWantsDesk?() }
             // Bring the cat back from a special action so the strike lands on a real key.
             if keyCode != nil, livePet.followsSpriteMotion {
                 _ = setLivePose(for: .idle)
@@ -204,16 +206,6 @@ public final class PetScene: SKScene, @unchecked Sendable {
         livePet?.setHeld(held)
     }
 
-    /// The cat was dropped away from its desk and keeps sitting there without the keyboard.
-    public var isAwayFromDesk: Bool { livePet?.isAwayFromDesk == true }
-
-    public func setAwayFromDesk(_ away: Bool) {
-        livePet?.setAwayFromDesk(away)
-    }
-
-    /// Typing while the cat is away: the host brings it back to the desk it left behind.
-    public var onWantsDesk: (() -> Void)?
-
     public func scruffDrag(velocity: CGPoint) {
         livePet?.scruffDrag(velocity: velocity)
     }
@@ -230,6 +222,7 @@ public final class PetScene: SKScene, @unchecked Sendable {
     }
 
     private func playAnimation(for state: AnimationState, typingReturnState: AnimationState?) {
+        guard renderingVisible else { return }
         if state == .tailWag, livePet?.wagTail() == true { return }
 
         if let plan = ActionComboPlanner.plan(for: state) {
@@ -1194,8 +1187,15 @@ public final class PetScene: SKScene, @unchecked Sendable {
     public func setRenderingVisible(_ isVisible: Bool) {
         guard renderingVisible != isVisible else { return }
         renderingVisible = isVisible
-        livePet?.isHidden = !isVisible
+        // Showing a pet always draws: never inherit an off-screen pause from a covered window.
+        if isVisible { onScreen = true }
+        livePet?.isHidden = !(isVisible && onScreen)
         if !isVisible {
+            // A pet hidden mid-drag would otherwise come back still hanging.
+            livePet?.setHeld(false)
+            livePet?.setScruffed(false)
+            // Two hidden 2D pets were holding ~28 MB of decoded CGImages between them.
+            releaseCachedTextures()
             livePet?.stopTailWag()
             stopTypingReaction()
             stopPointerReaction()
@@ -1203,12 +1203,29 @@ public final class PetScene: SKScene, @unchecked Sendable {
         requestStaticRedrawIfNeeded()
     }
 
+    /// Stops drawing while the window is covered, without touching the current pose.
+    public func setOnScreen(_ isVisible: Bool) {
+        guard onScreen != isVisible else { return }
+        onScreen = isVisible
+        livePet?.isHidden = !(renderingVisible && onScreen)
+        requestStaticRedrawIfNeeded()
+    }
+
     public func refreshStaticFrame() {
         requestStaticRedrawIfNeeded()
     }
 
+    /// Drops decoded frames; the node keeps the one texture it is showing, and the next
+    /// playAnimation reloads whatever the returned pet needs.
+    private func releaseCachedTextures() {
+        textureCache.removeAll()
+        cachedPlaceholderTexture = nil
+    }
+
     var targetRenderCadence: RenderCadence {
-        RenderCadencePlanner.cadence(for: redrawWorkload, isVisible: renderingVisible)
+        // A window nobody can see keeps its pose but stops drawing.
+        guard onScreen else { return RenderCadencePlanner.suspended }
+        return RenderCadencePlanner.cadence(for: redrawWorkload, isVisible: renderingVisible)
     }
 
     private func setRenderWorkload(_ workload: RenderWorkload) {
@@ -1278,7 +1295,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
     }
 
     private func requestStaticRedrawIfNeeded() {
-        guard view != nil else {
+        // A covered window cannot run the redraw the coordinator would wait for, so drop it.
+        guard onScreen, view != nil else {
             staticRedrawCoordinator.cancel()
             applyRenderCadence()
             return
@@ -1379,7 +1397,8 @@ public final class PetScene: SKScene, @unchecked Sendable {
         petNode.isHidden = true
         // shortcut: special actions keep their existing sprite timing until they have 3D poses.
         switch state {
-        case .idle, .sit, .type, .chat, .read, .write, .listen, .alert, .lookAround, .guardDuty, .stargaze, .meditate:
+        case .idle, .sit, .type, .chat, .think, .read, .write, .listen, .alert, .lookAround, .guardDuty,
+             .stargaze, .meditate:
             livePet.resetPose()
             livePet.setSleeping(false)
             spriteDrivenState = nil

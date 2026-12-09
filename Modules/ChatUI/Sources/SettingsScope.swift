@@ -1,3 +1,5 @@
+import Localization
+
 enum SettingsScope: String, CaseIterable, Identifiable {
     case all
     case pet
@@ -8,20 +10,20 @@ enum SettingsScope: String, CaseIterable, Identifiable {
     case plugins
     case capability
 
-    static let initial: SettingsScope = .all
+    static let initial: SettingsScope = .pet
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .all: return "全部"
-        case .pet: return "宠物"
-        case .sprite: return "外观"
-        case .awareness: return "感知"
+        case .all: return L10n.tr("settings.scope.all")
+        case .pet: return L10n.tr("settings.scope.pet")
+        case .sprite: return L10n.tr("settings.scope.sprite")
+        case .awareness: return L10n.tr("settings.scope.awareness")
         case .ai: return "AI"
-        case .notifications: return "通知"
-        case .plugins: return "插件"
-        case .capability: return "能力"
+        case .notifications: return L10n.tr("settings.scope.notifications")
+        case .plugins: return L10n.tr("settings.scope.plugins")
+        case .capability: return L10n.tr("settings.scope.capability")
         }
     }
 

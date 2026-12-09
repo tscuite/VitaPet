@@ -46,6 +46,24 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(L10n.menuSettings, "设置")
     }
 
+    func testSettingsCatalogueIsTranslatedOnBothSides() {
+        L10n.locale = "zh-Hans"
+        XCTAssertEqual(L10n.tr("settings.weather.section"), "天气感知")
+        XCTAssertEqual(L10n.tr("settings.scope.pet"), "宠物")
+        XCTAssertEqual(
+            String(format: L10n.tr("settings.pet.follow_global"), L10n.tr("settings.pet.sound_on"), 40),
+            "跟随全局：已启用，音量 40%"
+        )
+
+        L10n.locale = "en"
+        XCTAssertEqual(L10n.tr("settings.weather.section"), "Weather awareness")
+        XCTAssertEqual(L10n.tr("settings.scope.pet"), "Pet")
+        XCTAssertEqual(
+            String(format: L10n.tr("settings.pet.follow_global"), L10n.tr("settings.pet.sound_on"), 40),
+            "Following the global setting: on, volume 40%"
+        )
+    }
+
     func testStatusBarAndChatExperienceStringsResolve() {
         L10n.locale = "zh-Hans"
         XCTAssertEqual(L10n.menuStatistics, "数据统计")

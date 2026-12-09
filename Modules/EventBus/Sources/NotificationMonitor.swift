@@ -19,10 +19,12 @@ public final class NotificationMonitor: EventSource, @unchecked Sendable {
 
         let publicationTracker = EventPublicationTracker()
         self.publicationTracker = publicationTracker
+        // nil queue: the filter runs on the posting thread, so unrelated distributed notifications
+        // no longer spend a main-queue hop each. Accepted events hop to the bus themselves.
         observer = notificationCenter.addObserver(
             forName: nil,
             object: nil,
-            queue: .main
+            queue: nil
         ) { notification in
             let event = Self.makeEvent(from: notification)
             guard let event else {

@@ -136,6 +136,10 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
   <true/>
   <key>NSAppleEventsUsageDescription</key>
   <string>VitaPet opens Terminal when you choose a Shuttle shortcut.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>VitaPet reads your upcoming events to react to them on the desktop.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>VitaPet reads your upcoming events to react to them on the desktop.</string>
   <key>NSSupportsAutomaticTermination</key>
   <false/>
   <key>NSSupportsSuddenTermination</key>

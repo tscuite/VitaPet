@@ -7,6 +7,9 @@ enum UsageRefreshSchedule {
     static let idleInterval: TimeInterval = 5 * 60
     static let staleAfter: TimeInterval = 15 * 60
     static let onLookInterval: TimeInterval = 15
+    /// Local money only changes when a new line is written; walking the session tree every busy
+    /// tick (30 s) buys nothing the next pass will not pick up.
+    static let calendarSpendInterval: TimeInterval = 2 * 60
     static let deadline: TimeInterval = 60
 
     static func shouldRefresh(isBusy: Bool, sinceLastAttempt: TimeInterval,

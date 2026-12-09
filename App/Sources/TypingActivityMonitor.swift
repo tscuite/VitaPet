@@ -11,6 +11,7 @@ final class TypingActivityMonitor {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var watchdog: Timer?
+    private var deferredInstallTicks = 0
     private var onActivity: ((UInt16) -> Void)?
     private var onSecureInput: ((Bool) -> Void)?
     private var onRelease: ((UInt16) -> Void)?
@@ -65,6 +66,7 @@ final class TypingActivityMonitor {
     /// keyboard events on macOS 15/26, notably from external Bluetooth keyboards.
     private func install() {
         guard tap == nil, CGPreflightListenEventAccess() else { return }
+        deferredInstallTicks = 0
         guard let created = createTap(at: .cghidEventTap) ?? createTap(at: .cgSessionEventTap),
               let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0) else { return }
         tap = created
@@ -99,7 +101,12 @@ final class TypingActivityMonitor {
         reportSecureInput()
         guard onActivity != nil else { return }
         guard let tap else {
-            install()
+            // The grant can arrive later, but a TCC preflight every tick is not free either.
+            deferredInstallTicks += 1
+            if deferredInstallTicks >= 5 {
+                deferredInstallTicks = 0
+                install()
+            }
             return
         }
         if CGEvent.tapIsEnabled(tap: tap) { return }

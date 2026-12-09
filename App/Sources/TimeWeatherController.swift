@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import Persistence
 
 enum TimePeriod: String, CaseIterable {
     case dawn
@@ -197,8 +198,8 @@ final class TimeWeatherController: NSObject, CLLocationManagerDelegate {
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyKilometer
         // 只在天气功能开启且无手动坐标时请求系统定位
-        if weatherEnabled, manualLatitude == nil, manualLongitude == nil, CLLocationManager.locationServicesEnabled() {
-            locationManager.startUpdatingLocation()
+        if weatherEnabled {
+            beginLocationLookup()
         }
     }
 
@@ -282,9 +283,7 @@ final class TimeWeatherController: NSObject, CLLocationManagerDelegate {
         weatherTimer?.invalidate()
 
         // 重新启动系统定位（可能被 stop/setWeatherEnabled(false) 关掉了）
-        if manualLatitude == nil, manualLongitude == nil, CLLocationManager.locationServicesEnabled() {
-            locationManager.startUpdatingLocation()
-        }
+        beginLocationLookup()
 
         weatherTimer = Timer.scheduledTimer(withTimeInterval: weatherRefreshInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -295,6 +294,36 @@ final class TimeWeatherController: NSObject, CLLocationManagerDelegate {
         // 初始获取
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.resolveLocationAndFetch()
+        }
+    }
+
+    /// CoreLocation never prompts on its own: without an authorization request the manager stays
+    /// notDetermined and startUpdatingLocation does nothing, so every lookup silently fell through
+    /// to the IP geolocation fallback.
+    private func beginLocationLookup() {
+        guard manualLatitude == nil, manualLongitude == nil,
+              CLLocationManager.locationServicesEnabled() else { return }
+        switch locationManager.authorizationStatus {
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorization()
+        case .authorizedAlways, .authorized:
+            locationManager.startUpdatingLocation()
+        default:
+            break
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            switch locationManager.authorizationStatus {
+            case .authorizedAlways, .authorized:
+                locationManager.startUpdatingLocation()
+            case .denied, .restricted:
+                // Denied: weather keeps working from the manual coordinates or the IP fallback.
+                resolveLocationAndFetch()
+            default:
+                break
+            }
         }
     }
 
@@ -374,6 +403,12 @@ final class TimeWeatherController: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let message = error.localizedDescription
+        Task { @MainActor in
+            // Location can fail with services on (no fix, no permission): keep the IP fallback.
+            AppLogger.warning("Weather location failed: \(message)")
+            self.resolveLocationAndFetch()
+        }
     }
 }
 

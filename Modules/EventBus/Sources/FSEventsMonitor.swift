@@ -84,9 +84,7 @@ public actor FSEventsMonitor: EventSource {
         guard !acceptedEvents.isEmpty else { return }
         let eventsToPublish = acceptedEvents
         context.publicationTracker.submit {
-            for event in eventsToPublish {
-                await eventBus.publish(event)
-            }
+            await eventBus.publish(eventsToPublish)
         }
     }
 

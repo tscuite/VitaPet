@@ -30,6 +30,7 @@ public final class PetWindowController: NSWindowController {
     private var bubbleWindow: NSWindow?
     /// Snapshot of the desk, kept in place while the cat walks off without it.
     private var parkedDeskWindow: NSWindow?
+    private var occlusionObserver: NSObjectProtocol?
     private var bubbleDismissWorkItem: DispatchWorkItem?
     private var bubblePresentationGeneration: UInt = 0
     private var singleClickWorkItem: DispatchWorkItem?
@@ -259,6 +260,7 @@ public final class PetWindowController: NSWindowController {
         Task { @MainActor in
             if afterDelay > 0 {
                 try? await Task.sleep(for: .seconds(afterDelay))
+                guard wantsPetVisible, !Task.isCancelled else { return }
             }
 
             if animationStateSnapshot == targetState {
@@ -267,15 +269,19 @@ public final class PetWindowController: NSWindowController {
             }
 
             let currentState = await stateMachine.currentState
+            guard wantsPetVisible, !Task.isCancelled else { return }
 
             if currentState == .sleep {
                 applyAnimation(.yawn)
                 try? await Task.sleep(for: .seconds(1.2))
+                guard wantsPetVisible, !Task.isCancelled else { return }
                 applyAnimation(.stretch)
                 try? await Task.sleep(for: .seconds(0.8))
+                guard wantsPetVisible, !Task.isCancelled else { return }
             } else if currentState == .run || currentState == .follow {
                 applyAnimation(.walk)
                 try? await Task.sleep(for: .seconds(0.5))
+                guard wantsPetVisible, !Task.isCancelled else { return }
             }
 
             desktopBehaviorActive = activatesDesktopBehavior
@@ -363,8 +369,12 @@ public final class PetWindowController: NSWindowController {
         scene.onDeskReturned = { [weak self] in
             MainActor.assumeIsolated { self?.collectParkedDesk() }
         }
-        scene.onWantsDesk = { [weak self] in
-            MainActor.assumeIsolated { self?.returnToParkedDesk() }
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windowDidChangeOcclusionState() }
         }
         shouldCascadeWindows = false
         window.backgroundColor = .clear
@@ -427,6 +437,8 @@ public final class PetWindowController: NSWindowController {
         isThinking = false
         ambientBubbleTimer?.invalidate()
         ambientBubbleTimer = nil
+        singleClickWorkItem?.cancel()
+        singleClickWorkItem = nil
         cancelDragLongPressBubble()
         bubbleDismissWorkItem?.cancel()
         bubbleDismissWorkItem = nil
@@ -461,7 +473,6 @@ public final class PetWindowController: NSWindowController {
 
         window.alphaValue = 0
         window.orderFrontRegardless()
-        if petScene.isAwayFromDesk { parkedDeskWindow?.orderFrontRegardless() }
         petScene.setRenderingVisible(true)
         applyAnimation(.idle, forceState: false)
 
@@ -637,7 +648,6 @@ public final class PetWindowController: NSWindowController {
         cancelDragLongPressBubble()
         petScene.setHeld(false)
         petScene.setScruffed(false)
-        if didDrag { settleDeskAfterDrag() }
 
         dragStartMouseLocation = nil
         dragStartWindowOrigin = nil
@@ -913,8 +923,9 @@ public final class PetWindowController: NSWindowController {
         let interval = TimeInterval.random(in: 180...420)
         let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                self?.fireAmbientBubble()
-                self?.scheduleAmbientBubble()
+                guard let self, self.wantsPetVisible else { return }
+                self.fireAmbientBubble()
+                self.scheduleAmbientBubble()
             }
         }
         ambientBubbleTimer = timer
@@ -1144,6 +1155,16 @@ public final class PetWindowController: NSWindowController {
     }
 
     /// 翻跟头期间用 NSWindow 平移制造「在屏幕上翻滚」的视觉效果。每翻 50px，朝向方向，越过 prep 才开始动。
+    /// Reduce Motion keeps the pose but forbids the window flying across the screen.
+    private var prefersReducedMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func windowDidChangeOcclusionState() {
+        guard wantsPetVisible, let window else { return }
+        petScene.setOnScreen(window.occlusionState.contains(.visible))
+    }
+
     private func startSomersaultRoll(
         travelPoints: Double,
         prepDelay: TimeInterval,
@@ -1240,6 +1261,10 @@ public final class PetWindowController: NSWindowController {
         bubbleWindow = nil
         parkedDeskWindow?.close()
         parkedDeskWindow = nil
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
         close()
     }
 
@@ -1270,21 +1295,6 @@ public final class PetWindowController: NSWindowController {
 
     private func collectParkedDesk() {
         parkedDeskWindow?.orderOut(nil)
-    }
-
-    /// The desk stays where the cat was picked up: only a drop back on it takes the cat home.
-    private func settleDeskAfterDrag() {
-        guard let window else { return }
-        let home = parkedDeskWindow?.frame ?? window.frame
-        let reach = home.insetBy(dx: -home.width / 2, dy: -home.height / 2)
-        petScene.setAwayFromDesk(!reach.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)))
-    }
-
-    /// Typing needs the keyboard, so the cat slides back to the desk it left behind.
-    private func returnToParkedDesk() {
-        cancelAutonomousMovement()
-        if let home = parkedDeskWindow?.frame { window?.animator().setFrameOrigin(home.origin) }
-        petScene.setAwayFromDesk(false)
     }
 
     func showBubble(_ text: String, duration: TimeInterval = 2.0) {
@@ -1429,11 +1439,13 @@ public final class PetWindowController: NSWindowController {
             soundManager?.playSound(for: action)
             recordBehaviorChangeIfNeeded(for: .somersault)
             Task { await stateMachine.forceState(.somersault) }
-            startSomersaultRoll(
-                travelPoints: Double(flips) * 50,
-                prepDelay: PetScene.somersaultPrepDuration,
-                rollDuration: Double(flips) * PetScene.somersaultPerFlipDuration
-            )
+            if !prefersReducedMotion {
+                startSomersaultRoll(
+                    travelPoints: Double(flips) * 50,
+                    prepDelay: PetScene.somersaultPrepDuration,
+                    rollDuration: Double(flips) * PetScene.somersaultPerFlipDuration
+                )
+            }
             petScene.playSomersault(count: flips)
             return
         }
@@ -1470,8 +1482,10 @@ public final class PetWindowController: NSWindowController {
             Task { await stateMachine.forceState(state) }
         }
 
-        if state == .somersaultCombo,
-           let somersaultIndex = plan.segments.firstIndex(where: { $0.state == .somersault }) {
+        if prefersReducedMotion {
+            // Pose only: the combo still plays, the window stays put.
+        } else if state == .somersaultCombo,
+                  let somersaultIndex = plan.segments.firstIndex(where: { $0.state == .somersault }) {
             let rollSegment = plan.segments[somersaultIndex]
             let prepDelay = plan.segments[..<somersaultIndex].reduce(0) { $0 + $1.duration }
             startSomersaultRoll(
