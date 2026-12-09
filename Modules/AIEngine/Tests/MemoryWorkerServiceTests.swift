@@ -289,6 +289,34 @@ final class MemoryWorkerServiceTests: XCTestCase {
         XCTAssertEqual(item.content, "用户喜欢测试")
     }
 
+    func testCreateMemory_readsHermesFactsEnvelope() async throws {
+        MemoryWorkerURLProtocol.install { request in
+            let response = HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let payload = Data(
+                #"{"summary":{"input_items":1,"facts":1,"created":0,"exact_duplicates":1,"merged":0},"facts":[{"status":"exact_duplicate","id":975}]}"#.utf8
+            )
+            return (response, payload)
+        }
+
+        let service = MemoryWorkerService(
+            config: MemoryWorkerConfig(
+                enabled: true,
+                endpoint: "https://memory.example.com",
+                authMode: .signed,
+                secret: "p",
+            )
+        )
+
+        let item = try await service.createMemory(content: "User prefers concise replies")
+        XCTAssertEqual(item.id, 975)
+        XCTAssertEqual(item.content, "User prefers concise replies")
+    }
+
     func testCreateMemory_emptyBodyUsesRequestContent() async throws {
         MemoryWorkerURLProtocol.install { request in
             let response = HTTPURLResponse(

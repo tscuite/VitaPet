@@ -215,7 +215,9 @@ public actor MemoryWorkerService {
             horizon: config.createHorizon,
             target: target,
             category: category,
-            failureReason: failureReason
+            failureReason: failureReason,
+            // Local rows are already extracted facts; the worker rejects raw observations.
+            distilled: true
         )
         request.httpBody = try JSONEncoder().encode(payload)
         try Self.applyAuthorization(to: &request, config: config)
@@ -315,6 +317,14 @@ public actor MemoryWorkerService {
         }
         if let item = try? decoder.decode(MemoryWorkerItem.self, from: data) {
             return item
+        }
+        // Hermes-style worker: { "summary": {...}, "facts": [{ "status": "exact_duplicate", "id": 9 }] }
+        // Dropping this envelope made every successful create look like a parse failure, so the row
+        // stayed unsynced and was retried on every sync tick.
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let facts = obj["facts"] as? [[String: Any]] {
+            // An accepted write with no usable id still counts: the worker has the fact.
+            return MemoryWorkerItem(id: facts.first.flatMap(parseLooseId), content: fallbackContent)
         }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             let preview = String(data: data.prefix(480), encoding: .utf8)
@@ -491,6 +501,8 @@ public actor MemoryWorkerService {
         let target: String?
         let category: String?
         let failureReason: String?
+        /// The worker distils on the client: raw observations are rejected with HTTP 400.
+        let distilled: Bool
 
         enum CodingKeys: String, CodingKey {
             case namespace
@@ -502,6 +514,7 @@ public actor MemoryWorkerService {
             case target
             case category
             case failureReason = "failure_reason"
+            case distilled
         }
     }
 
